@@ -16,7 +16,6 @@ public class DiskMonitorService
 {
     private const int RefreshEveryTicks = 5;
     private readonly List<DiskInfo> _disks = new();
-    private readonly Dictionary<int, (double totalGb, double freeGb, string label)?> _linuxCache = new();
     private List<UnmountedPartitionService.RawPartition>? _linuxParts;
     private int _tick;
 
@@ -48,7 +47,8 @@ public class DiskMonitorService
             }
 
             // Surucu harfi olmayan bolumler (ornegin Linux kurulumu) ayrica eklenir.
-            // Bolum listesi ve doluluk bir kez okunur (UAC her turda cikmasin).
+            // Doluluk okumak yonetici hakki ister; UAC istemi cikarmiyoruz, bu yuzden
+            // bolum yalnizca boyutuyla listelenir (Percent = -1 -> bar cizilmez).
             if (_linuxParts == null)
             {
                 _linuxParts = UnmountedPartitionService.FindLinuxPartitions();
@@ -57,25 +57,8 @@ public class DiskMonitorService
 
             foreach (var part in _linuxParts)
             {
-                var read = _linuxCache.TryGetValue(part.PartitionNumber, out var cached)
-                    ? cached
-                    : UnmountedPartitionService.TryReadExt4(part);
-                if (read != null) _linuxCache[part.PartitionNumber] = read;
-                if (read is not { } r || r.totalGb <= 0)
-                {
-                    // Doluluk okunamadi ama bolum gercek: yalnizca boyutu goster.
-                    list.Add(new DiskInfo($"Linux {part.Size / 1024.0 / 1024 / 1024:F0}GB",
-                        "ext4", 0, (float)(part.Size / 1024.0 / 1024 / 1024), -1));
-                    continue;
-                }
-
-                var used = (float)(r.totalGb - r.freeGb);
-                // Ad: bolum etiketi varsa o, yoksa "Linux". DisplayName "ad · etiket" yazar,
-                // burada "ext4" etiket olarak gecilirse ad "Linux - ext4" gibi karisir.
-                var name = string.IsNullOrWhiteSpace(r.label) ? "Linux" : r.label.Trim();
-                list.Add(new DiskInfo(name, "",
-                    used, (float)r.totalGb,
-                    (float)(used / r.totalGb * 100)));
+                var sizeGb = (float)(part.Size / 1024.0 / 1024 / 1024);
+                list.Add(new DiskInfo($"Linux {sizeGb:F0}GB", "ext4", 0, sizeGb, -1));
             }
 
             _disks.Clear();

@@ -20,8 +20,6 @@ public class Config
     /// <summary>Ping olcumunde kullanilacak hedefler (sirayla denenir).</summary>
     public string[] PingTargets { get; set; } = { "1.1.1.1", "8.8.8.8" };
 
-    /// <summary>Linux bolumleri (harfsiz okuma) icin yonetici yardimcisina izin var mi.</summary>
-    public bool ReadUnmountedPartitions { get; set; } = true;
     public double? OverlayLeft { get; set; }
     public double? OverlayTop { get; set; }
 }

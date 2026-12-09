@@ -51,8 +51,9 @@ Taşınabilir kullanımda kaldırmak için: `Uninstall.bat` çalıştır (otomat
 
 ### Yetki ve sinirlar
 
-- **CPU sicakligi** yönetici izni **gerektirmez** (perf-counter kaynağindan okunur). WMI ACPI yolu daha hassastir ama yönetici ister.
-- **Harfsiz Linux bölümleri** (ext2/3/4) için doluluk okumak yönetici izni ister; izin verilmezse bölüm yine listelenir, sadece toplam boyut yazar.
+- **Uygulama hiçbir zaman yönetici izni (UAC) istemez.**
+- **CPU sicakligi** yönetici izni **gerektirmez** (perf-counter kaynağindan okunur).
+- **Harfsiz Linux bölümleri** (ext2/3/4) Windows'ta sürücü harfi almadigi için yalnizca toplam boyutuyla listelenir; doluluk okunmaz (ham disk erisimi yönetici hakki ister).
 - Ping hedefleri `config.json` → `PingTargets` (varsayilan `1.1.1.1`, `8.8.8.8`).
 
 ### Gelistirme
@@ -114,8 +115,9 @@ Run `Uninstall.bat` in that folder to remove the auto-start entry, then delete t
 
 ### Permissions
 
+- The app **never asks for admin rights (UAC)**.
 - CPU temperature works **without** admin rights (perf-counter source).
-- Reading free space on **unmounted Linux partitions** requires admin; without it the partition is still listed with its total size only.
+- **Unmounted Linux partitions** are listed with their total size only; free space is not read (raw disk access would need admin).
 
 ### Build
 

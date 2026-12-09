@@ -19,7 +19,7 @@ public partial class DiskRow : ObservableObject
     [ObservableProperty]
     private bool _isCritical;
 
-    /// <summary>Doluluk okunamadi (yonetici hakki gerekli): bar bos ve soluk cizilir.</summary>
+    /// <summary>Doluluk okunamadi (dosya sistemi Windows'ta taninmiyor): bar bos ve soluk cizilir.</summary>
     [ObservableProperty]
     private bool _isUnknown;
 

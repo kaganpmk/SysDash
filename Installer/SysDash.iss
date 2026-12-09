@@ -41,7 +41,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "startup"; Description: "Windows ile birlikte baslat"; GroupDescription: "Baslangic:"; Flags: checkedonce
 
 [Files]
-; publish klasoru tek dosya exe + Tools\LinuxPartRead.py (harfsiz bolum okuma) icerir.
+; publish klasoru tek dosya exe icerir (yonetici yardimcisi yok).
 Source: "..\publish\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
