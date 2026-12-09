@@ -147,7 +147,11 @@ public class GaugeControl : FrameworkElement
                 var ft = new FormattedText(Label, Culture, System.Windows.FlowDirection.LeftToRight,
                     _typeface, fontSize, brush, 96)
                 {
-                    TextAlignment = TextAlignment.Center
+                    // TextAlignment.Center + "cx - Width/2" YAZIYI IKI KEZ ortalar:
+                    // WPF noktayi metin kutusunun MERKEZI sayar, sonuc yari genislik kadar
+                    // sola kayar (olculdu: 92px gostergede 12.5px). Sola hizala, merkezi
+                    // kendimiz hesapla.
+                    TextAlignment = TextAlignment.Left
                 };
                 ft.SetFontWeight(FontWeights.Bold);
 
@@ -162,7 +166,7 @@ public class GaugeControl : FrameworkElement
             if (!string.IsNullOrEmpty(SubLabel))
             {
                 var ft = new FormattedText(SubLabel, Culture, System.Windows.FlowDirection.LeftToRight, _typeface, 11, textColor, 96)
-                { TextAlignment = TextAlignment.Center };
+                { TextAlignment = TextAlignment.Left };
                 dc.DrawText(ft, new Point(cx - ft.Width / 2, cy + 2));
             }
         }
