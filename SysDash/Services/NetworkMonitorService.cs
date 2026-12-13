@@ -20,6 +20,9 @@ public class NetworkMonitorService
 
     /// <summary>UI'da tooltip'te gosterilir: ping gercekte kime gidiyor.</summary>
     public string TargetsLabel => string.Join(", ", _pingTargets);
+
+    /// <summary>Uzak gorunum karesindeki net.iface alani (PROTOCOL.md §3).</summary>
+    public string? InterfaceName => _networkInterface?.Name;
     private const int PingTimeoutMs = 2000;
     private const int RebindEveryTicks = 20; // ~60 sn'de bir arayuzu yeniden sec
 

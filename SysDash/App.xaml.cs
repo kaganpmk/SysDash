@@ -60,6 +60,13 @@ public partial class App : Application
         mainWindow.Show();
         Log.Info($"Acilis tamam: {mainWindow.Width:F0}x{mainWindow.Height:F0} @ {mainWindow.Left:F0},{mainWindow.Top:F0}");
 
+        // Test/dogrulama: "SysDash.exe --remote" uzak gorunum penceresini acilisda acar.
+        if (e.Args.Any(a => string.Equals(a, "--remote", StringComparison.OrdinalIgnoreCase)))
+        {
+            Log.Info("--remote bayragi: uzak gorunum penceresi aciliyor.");
+            mainWindow.OpenRemoteWindow();
+        }
+
         base.OnStartup(e);
     }
 }

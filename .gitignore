@@ -37,3 +37,13 @@ appsettings.*.json
 ## Render/test araci cikisi
 tools/**/bin/
 tools/**/obj/
+
+## Kanban kart govdeleri (yerel)
+.kanban/
+
+## Wrangler yerel durumu
+remote/.wrangler/
+remote/node_modules/
+
+## Setup fotografi adaylari (arastirma ciktisi, kaynak URL listesi docs/setup-candidates-sources.md)
+docs/setup-candidates/

@@ -8,6 +8,8 @@
 
 Gercek zamanli sistem izleyici. CPU, GPU, VRAM, RAM, ag hizi, ping, disk dolulugu ve calisma suresini tek panelde gosterir.
 
+![SysDash — masaustu kurulumu, iPad'de canli panel](docs/setup-hero.jpg)
+
 ---
 
 ## Türkçe

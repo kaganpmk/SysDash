@@ -23,6 +23,21 @@ public partial class DashboardViewModel : ObservableObject
     // Pencere gizliyken olcum durur; gorunur olunca tek tur atilip devam eder.
     private bool _samplingPaused;
 
+    // Uzak gorunum (iPad) karesi icin son turun ham degerleri. Olcum burada yapilmaz;
+    // RemoteService yalnizca bu alanlari okur, boylece tek ornekleyici VM kalir.
+    private float _cpuTemp;
+    private float _gpuPct;
+    private float _gpuTemp;
+    private float _vramUsedGb;
+    private float _vramTotalGb;
+    private float _ramUsedGb;
+    private float _ramTotalGb;
+    private float _downMbps;
+    private float _upMbps;
+    private int _pingMs = -1;
+    private long _uptimeSec;
+    private RemoteDisk[] _remoteDisks = Array.Empty<RemoteDisk>();
+
     private static readonly CultureInfo Tr = new("tr-TR");
 
     public DashboardViewModel(HardwareMonitorService hardwareMonitor, NetworkMonitorService networkMonitor,
@@ -180,12 +195,17 @@ public partial class DashboardViewModel : ObservableObject
                 ? cpu.temp.ToString("F0", CultureInfo.CurrentCulture) + "°C"
                 : "--";
             CpuPercentage = Math.Round(cpu.load, 1);
+            _cpuTemp = cpu.temp;
 
             var gpu = _hardwareMonitor.GetGpuMetrics();
             GpuUsageText = $"%{gpu.load:F0}";
             GpuTemperatureText = gpu.temp > 0
                 ? gpu.temp.ToString("F0", CultureInfo.CurrentCulture) + "°C"
                 : "--";
+            _gpuPct = gpu.load;
+            _gpuTemp = gpu.temp;
+            _vramUsedGb = gpu.vramUsed;
+            _vramTotalGb = gpu.vramTotal;
 
             // Kullanim degeri yoksa yanlis "%0" gostermek yerine gizle.
             VramAvailable = gpu.vramUsed > 0 && gpu.vramTotal > 0;
@@ -203,15 +223,20 @@ public partial class DashboardViewModel : ObservableObject
             RamPercentage = ram.totalGB > 0
                 ? Math.Round(ram.usedGB / ram.totalGB * 100, 1)
                 : 0;
+            _ramUsedGb = ram.usedGB;
+            _ramTotalGb = ram.totalGB;
 
             var net = _networkMonitor.GetSpeeds();
             var downMbps = net.downloadMbps;
             DownloadSpeedText = $"{downMbps:F1} Mbps";
             UploadSpeedText = $"{net.uploadMbps:F1} Mbps";
             NetworkPercentage = Math.Round(Math.Min(downMbps, 100), 1);
+            _downMbps = net.downloadMbps;
+            _upMbps = net.uploadMbps;
 
             var uptime = _uptimeService.GetUptime();
             UptimeText = $"Sistem Açık: {_uptimeService.FormatUptime(uptime)}";
+            _uptimeSec = (long)uptime.TotalSeconds;
 
             UpdateDisks();
         }
@@ -225,6 +250,13 @@ public partial class DashboardViewModel : ObservableObject
     {
         _diskMonitor.Refresh();
         var source = _diskMonitor.Disks;
+
+        // Uzak gorunum karesi icin bagimsiz kopya: arka plan is parcacigi ObservableCollection
+        // gezerken UI tarafi koleksiyonu degistirmesin (PROTOCOL.md §3: en fazla 4 disk).
+        _remoteDisks = source
+            .Take(4)
+            .Select(d => new RemoteDisk(d.DisplayName, d.UsedGb, d.TotalGb, d.Percent))
+            .ToArray();
 
         // Koleksiyonu her turda yeniden kurma: ayni sayida disk varsa degerleri guncelle.
         if (Disks.Count != source.Count)
@@ -246,6 +278,7 @@ public partial class DashboardViewModel : ObservableObject
         {
             var ping = await _networkMonitor.GetPingMsAsync();
             PingText = ping >= 0 ? $"{ping}ms" : "--";
+            _pingMs = ping;
         }
         catch (Exception ex)
         {
@@ -261,5 +294,35 @@ public partial class DashboardViewModel : ObservableObject
     public string? GetCurrentMonitorDeviceName()
     {
         return _displayService.GetTargetScreen()?.DeviceName;
+    }
+
+    /// <summary>
+    /// Uzak gorunum karesi icin o anki degerlerin anlik goruntusu. Olcum YAPMAZ:
+    /// yalnizca son turda hesaplanan alanlari okur (RemoteService saniyede bir cagirir).
+    /// </summary>
+    public RemoteSnapshot CreateRemoteSnapshot()
+    {
+        var cpu = _hardwareMonitor.GetCpuMetrics();
+        var gpu = _hardwareMonitor.GetGpuMetrics();
+        var ram = _hardwareMonitor.GetRamMetrics();
+
+        return new RemoteSnapshot(
+            (float)CpuPercentage,
+            cpu.temp > 0 ? cpu.temp : (float?)null,
+            _hardwareMonitor.CpuName,
+            _gpuPct,
+            _gpuTemp > 0 ? _gpuTemp : (float?)null,
+            VramAvailable ? _vramUsedGb : (float?)null,
+            VramAvailable ? _vramTotalGb : (float?)null,
+            _hardwareMonitor.GpuName,
+            _ramUsedGb,
+            _ramTotalGb,
+            (float)RamPercentage,
+            _downMbps,
+            _upMbps,
+            _pingMs >= 0 ? _pingMs : (int?)null,
+            _networkMonitor.InterfaceName,
+            _remoteDisks,
+            _uptimeSec);
     }
 }

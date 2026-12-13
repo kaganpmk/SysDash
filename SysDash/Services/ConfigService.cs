@@ -20,6 +20,9 @@ public class Config
     /// <summary>Ping olcumunde kullanilacak hedefler (sirayla denenir).</summary>
     public string[] PingTargets { get; set; } = { "1.1.1.1", "8.8.8.8" };
 
+    /// <summary>Uzak gorunum rolesi (iPad viewer). PROTOCOL.md §4.</summary>
+    public string RemoteUrl { get; set; } = "wss://sysdash.alperpamuk.me/ws";
+
     public double? OverlayLeft { get; set; }
     public double? OverlayTop { get; set; }
 }

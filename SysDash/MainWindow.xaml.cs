@@ -17,6 +17,11 @@ public partial class MainWindow : Window
     private bool _userOverride;
     private string _lastScreenSignature = "";
 
+    // Uzak gorunum: panel gizli olsa da olcum devam etmeli (iPad canli veri bekliyor).
+    private RemoteWindow? _remoteWindow;
+    private bool _remoteActive;
+    private bool _closing;
+
     public MainWindow(DashboardViewModel viewModel, DisplayService displayService)
     {
         _viewModel = viewModel;
@@ -52,7 +57,8 @@ public partial class MainWindow : Window
 
     private void UpdateSamplingState()
     {
-        var visible = IsVisible && WindowState != WindowState.Minimized;
+        // Uzak gorunum acikken panel gizli olsa da olcum surer: iPad saniyede bir kare bekliyor.
+        var visible = (IsVisible && WindowState != WindowState.Minimized) || _remoteActive;
         _viewModel.SetSamplingPaused(!visible);
 
         // Gorunmeyen pencerede proc calisma kumesini OS'e iade et (WPF/DirectX yuzeyleri).
@@ -71,6 +77,8 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         Log.Info("Pencere kapaniyor.");
+        _closing = true;
+        _remoteWindow?.Close();
         _trayIcon?.Dispose();
         _screenCheckTimer.Stop();
     }
@@ -193,6 +201,11 @@ public partial class MainWindow : Window
         menu.Items.Add(modeMenu);
         menu.Items.Add(new ToolStripSeparator());
 
+        // Uzak gorunum: iPad tarayicidan canli veri izler, ekran baglamaya gerek yok.
+        var remoteItem = new ToolStripMenuItem("iPad'e bağla");
+        remoteItem.Click += (_, _) => OpenRemoteWindow();
+        menu.Items.Add(remoteItem);
+
         var autoStartItem = new ToolStripMenuItem("Başlangıçta Aç")
         {
             Checked = _viewModel.IsAutoStart
@@ -214,5 +227,54 @@ public partial class MainWindow : Window
         };
 
         _trayIcon.ContextMenuStrip = menu;
+    }
+
+    /// <summary>Tepsi → "iPad'e bağla": kod penceresini acar, role baglantisini baslatir.</summary>
+    public void OpenRemoteWindow()
+    {
+        if (_remoteWindow != null)
+        {
+            _remoteWindow.Activate();
+            return;
+        }
+
+        var service = new RemoteService(() => _viewModel.CreateRemoteSnapshot());
+        var window = new RemoteWindow(service, SetRemotePanelHidden);
+        window.Closed += (_, _) =>
+        {
+            _remoteWindow = null;
+            SetRemotePanelHidden(false);
+        };
+
+        _remoteWindow = window;
+        window.Show();
+        Log.Info($"Uzak gorunum penceresi acildi (kod {service.Code}).");
+    }
+
+    /// <summary>
+    /// Baglanti kurulunca ana panel gizlenir (tray ikonu kalir, olcum durmaz);
+    /// baglanti kesilince/pencere kapaninca panel geri gelir.
+    /// </summary>
+    private void SetRemotePanelHidden(bool hidden)
+    {
+        // Uygulama kapanirken paneli geri getirme: kapanmis pencereye Show() cagirmak hata verir.
+        if (_closing) return;
+        if (_remoteActive == hidden) return;
+        _remoteActive = hidden;
+
+        if (hidden)
+        {
+            Hide();
+            Log.Info("Uzak gorunum baglandi: ana panel gizlendi.");
+        }
+        else
+        {
+            Show();
+            WindowState = WindowState.Normal;
+            Activate();
+            Log.Info("Uzak gorunum kapandi: ana panel geri geldi.");
+        }
+
+        UpdateSamplingState();
     }
 }

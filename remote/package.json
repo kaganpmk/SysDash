@@ -1,0 +1,15 @@
+{
+  "name": "sysdash-remote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SysDash Remote — PC ile iPad arasında WebSocket rölesi (Cloudflare Worker + Durable Object)",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "node --check src/worker.js && node --check src/room.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

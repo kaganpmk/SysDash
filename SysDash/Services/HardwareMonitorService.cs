@@ -307,6 +307,11 @@ public class HardwareMonitorService : IDisposable
 
     public (float load, float temp) GetCpuMetrics() => (_cpuLoad, _cpuTemp);
 
+    /// <summary>Uzak gorunum karesinde gosterilen donanim adlari (PROTOCOL.md §3).</summary>
+    public string? CpuName => _cpu?.Name;
+
+    public string? GpuName => _gpu?.Name;
+
     public (float load, float temp, float vramUsed, float vramTotal) GetGpuMetrics() =>
         (_gpuLoad, _gpuTemp, _vramUsed, _vramTotal);
 

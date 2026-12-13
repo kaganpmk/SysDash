@@ -1,0 +1,944 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="SysDash">
+<meta name="theme-color" content="#0D0F14">
+<meta name="color-scheme" content="dark">
+<title>SysDash Remote</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root {
+    --bg: #0D0F14;
+    --card: #161A21;
+    --line: rgba(255, 255, 255, .09);
+    --accent: #A9F1FE;
+    --muted: #7C8798;
+    --text: #E8EDF4;
+    --mono: ui-monospace, "SF Mono", Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --gap: clamp(10px, 1.7vmin, 18px);
+    --pad: clamp(14px, 2.2vmin, 22px);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+  html, body {
+    height: 100%;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overscroll-behavior: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  [hidden] { display: none !important; }
+
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+  /* ---------------------------------------------------------- şerit */
+  .banner {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: calc(44px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    background: rgba(169, 241, 254, .10);
+    border-bottom: 1px solid rgba(169, 241, 254, .28);
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 12.5px;
+    letter-spacing: .06em;
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    transform: translateY(-100%);
+    transition: transform .28s cubic-bezier(.22, .61, .36, 1);
+  }
+  .banner.show { transform: translateY(0); }
+  .banner .pulse {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: .25; transform: scale(.8); }
+    50% { opacity: 1; transform: scale(1); }
+  }
+
+  /* ------------------------------------------------------ kod ekranı */
+  .code-screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(16px, 2.8vmin, 28px);
+    padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+    text-align: center;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    letter-spacing: .34em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .brand .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(169, 241, 254, .85);
+  }
+  .brand b { color: var(--accent); font-weight: 600; }
+
+  .hint {
+    margin: 0;
+    max-width: 36ch;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .hint b { color: #C9D3E0; font-weight: 600; }
+
+  .code-form {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+  }
+
+  .code-input {
+    width: min(86vw, 420px);
+    height: clamp(84px, 13vmin, 104px);
+    padding: 0;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: clamp(34px, 7.2vmin, 52px);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .24em;
+    text-indent: .24em;
+    text-align: center;
+    caret-color: var(--accent);
+    outline: none;
+    transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  .code-input::placeholder { color: rgba(124, 135, 152, .4); }
+  .code-input:focus {
+    border-color: rgba(169, 241, 254, .45);
+    box-shadow: 0 0 0 4px rgba(169, 241, 254, .08);
+  }
+
+  .btn {
+    width: min(86vw, 420px);
+    min-height: 56px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--accent);
+    color: #06121A;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: transform .12s ease, filter .2s ease, opacity .2s ease;
+  }
+  .btn:active { transform: scale(.985); filter: brightness(.94); }
+  .btn[disabled] { opacity: .4; cursor: default; }
+
+  .error {
+    margin: 0;
+    min-height: 20px;
+    color: #FF9C9C;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  .foot {
+    position: absolute;
+    bottom: calc(env(safe-area-inset-bottom) + 14px);
+    left: 0; right: 0;
+    text-align: center;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .12em;
+    color: rgba(124, 135, 152, .55);
+  }
+
+  /* -------------------------------------------------------- panel */
+  .panel-screen {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap);
+    min-height: 0;
+    padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 14px)
+             calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 14px);
+  }
+
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 2px;
+  }
+
+  .host {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: .1em;
+    color: #C9D3E0;
+    text-transform: uppercase;
+  }
+  .host span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .live-dot {
+    flex: none;
+    width: 7px; height: 7px; border-radius: 50%;
+    background: rgba(124, 135, 152, .5);
+    transition: background .3s ease, box-shadow .3s ease;
+  }
+  .live-dot.live {
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(169, 241, 254, .9);
+  }
+
+  .meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: none;
+  }
+  .clock {
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: .08em;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ghost-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    cursor: pointer;
+    touch-action: manipulation;
+    transition: color .2s ease, border-color .2s ease;
+  }
+  .ghost-btn:active { color: var(--accent); border-color: rgba(169, 241, 254, .4); }
+
+  .grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: var(--gap);
+    min-height: 0;
+    transition: opacity .3s ease;
+  }
+
+  .card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: clamp(6px, 1vmin, 12px);
+    min-width: 0;
+    min-height: 0;
+    padding: var(--pad);
+    background: linear-gradient(180deg, #171B23 0%, #14171D 100%);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    overflow: hidden;
+  }
+  .card::after {
+    content: "";
+    position: absolute;
+    right: -25%; bottom: -55%;
+    width: 70%; height: 130%;
+    background: radial-gradient(circle at 60% 60%, rgba(169, 241, 254, .07), transparent 68%);
+    pointer-events: none;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .micro {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .micro .dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(169, 241, 254, .8);
+  }
+
+  .card-note {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .06em;
+    color: rgba(124, 135, 152, .75);
+    white-space: nowrap;
+  }
+
+  .value {
+    display: flex;
+    align-items: baseline;
+    gap: .16em;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(30px, 5.6vmin, 58px);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -.02em;
+    color: #F2F6FB;
+  }
+  .value .unit {
+    font-size: .32em;
+    font-weight: 500;
+    letter-spacing: .06em;
+    color: var(--muted);
+  }
+
+  .sub {
+    font-family: var(--mono);
+    font-size: clamp(11px, 1.35vmin, 13.5px);
+    line-height: 1.35;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bar {
+    height: 3px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, .07);
+    overflow: hidden;
+  }
+  .bar > i {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 2px;
+    background: linear-gradient(90deg, rgba(169, 241, 254, .45), var(--accent));
+    transition: width .5s cubic-bezier(.22, .61, .36, 1);
+  }
+
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: clamp(10px, 1.6vmin, 20px);
+    flex-wrap: wrap;
+    min-height: 64px;
+    padding: clamp(10px, 1.5vmin, 15px) clamp(14px, 2vmin, 20px);
+    background: rgba(22, 26, 33, .72);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    transition: opacity .3s ease;
+  }
+
+  .disks {
+    display: flex;
+    align-items: stretch;
+    gap: clamp(10px, 1.6vmin, 20px);
+    flex: 1 1 260px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .disk {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 96px;
+    min-width: 88px;
+  }
+  .disk-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .disk-name {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .disk-size {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 11.5px;
+    color: #C9D3E0;
+    white-space: nowrap;
+  }
+
+  .uptime {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 5px;
+    margin-left: auto;
+    flex: none;
+  }
+  .uptime .val {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    font-size: clamp(15px, 2vmin, 19px);
+    color: #E8EDF4;
+    letter-spacing: .02em;
+  }
+
+  .panel-screen.stale .grid,
+  .panel-screen.stale .strip { opacity: .4; }
+
+  /* yatay/dikey: 2x2 korunur, yalnız ölçek değişir */
+  @media (orientation: landscape) and (max-height: 520px) {
+    .value { font-size: clamp(24px, 6.4vmin, 40px); }
+    .strip { min-height: 52px; }
+  }
+  @media (max-width: 420px) {
+    .grid { gap: 8px; }
+    .card { padding: 12px; border-radius: 14px; }
+    .value { font-size: clamp(24px, 8.4vmin, 34px); }
+  }
+</style>
+</head>
+<body>
+
+<div id="banner" class="banner" role="status" aria-live="polite">
+  <span class="pulse"></span>
+  <span id="banner-text">yeniden bağlanıyor…</span>
+</div>
+
+<!-- ------------------------------------------------------- ekran 1 -->
+<section id="screen-code" class="code-screen">
+  <div class="brand"><span class="dot"></span><b>SYSDASH</b><span>REMOTE</span></div>
+  <p class="hint">PC'deki SysDash'te <b>“iPad'e bağla”</b> penceresini aç, oradaki 6 haneli kodu buraya yaz.</p>
+  <form id="code-form" class="code-form" autocomplete="off" novalidate>
+    <input id="code-input" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*"
+           maxlength="6" placeholder="······" aria-label="6 haneli bağlantı kodu"
+           autocomplete="one-time-code" enterkeyhint="go" spellcheck="false" autofocus>
+    <button id="connect-btn" class="btn" type="submit" disabled>Bağlan</button>
+  </form>
+  <p id="code-error" class="error" role="alert"></p>
+  <div class="foot">sysdash.alperpamuk.me</div>
+</section>
+
+<!-- ------------------------------------------------------- ekran 2 -->
+<section id="screen-panel" class="panel-screen stale" hidden>
+  <header class="topbar">
+    <div class="host">
+      <span id="live-dot" class="live-dot"></span>
+      <span id="host-name">SysDash</span>
+    </div>
+    <div class="meta">
+      <span id="clock" class="clock">--:--:--</span>
+      <button id="disconnect-btn" class="ghost-btn" type="button">Kes</button>
+    </div>
+  </header>
+
+  <main class="grid">
+    <article class="card">
+      <div class="card-head">
+        <span class="micro"><i class="dot"></i>CPU</span>
+        <span class="card-note" id="cpu-note"></span>
+      </div>
+      <div class="value"><span id="cpu-pct">--</span><span class="unit">%</span></div>
+      <div class="sub" id="cpu-sub">--</div>
+      <div class="bar"><i id="cpu-bar"></i></div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <span class="micro"><i class="dot"></i>GPU</span>
+        <span class="card-note" id="gpu-note"></span>
+      </div>
+      <div class="value"><span id="gpu-pct">--</span><span class="unit">%</span></div>
+      <div class="sub" id="gpu-sub">--</div>
+      <div class="bar"><i id="gpu-bar"></i></div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <span class="micro"><i class="dot"></i>RAM</span>
+        <span class="card-note" id="ram-note"></span>
+      </div>
+      <div class="value"><span id="ram-pct">--</span><span class="unit">%</span></div>
+      <div class="sub" id="ram-sub">--</div>
+      <div class="bar"><i id="ram-bar"></i></div>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <span class="micro"><i class="dot"></i>AĞ</span>
+        <span class="card-note">0–100 Mbit/s</span>
+      </div>
+      <div class="value"><span id="net-pct">--</span><span class="unit">Mbit/s</span></div>
+      <div class="sub" id="net-sub">--</div>
+      <div class="bar"><i id="net-bar"></i></div>
+    </article>
+  </main>
+
+  <footer class="strip">
+    <div class="disks" id="disks">
+      <div class="disk">
+        <div class="disk-top"><span class="disk-name">DİSK</span><span class="disk-size">--</span></div>
+      </div>
+    </div>
+    <div class="uptime">
+      <span class="micro">UPTIME</span>
+      <span class="val" id="uptime">--</span>
+    </div>
+  </footer>
+</section>
+
+<noscript>
+  <p style="padding:24px;color:#7C8798;font-family:monospace">SysDash Remote için JavaScript gerekli.</p>
+</noscript>
+
+<script>
+(function () {
+  'use strict';
+
+  var DASH = '--';
+  var RETRY_MS = 3000;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  var el = {
+    banner: $('banner'),
+    bannerText: $('banner-text'),
+    screenCode: $('screen-code'),
+    screenPanel: $('screen-panel'),
+    codeForm: $('code-form'),
+    codeInput: $('code-input'),
+    connectBtn: $('connect-btn'),
+    codeError: $('code-error'),
+    hostName: $('host-name'),
+    liveDot: $('live-dot'),
+    clock: $('clock'),
+    disconnect: $('disconnect-btn'),
+    disks: $('disks'),
+    uptime: $('uptime')
+  };
+
+  var state = {
+    code: null,
+    ws: null,
+    retryTimer: null,
+    userClosed: false,
+    live: false
+  };
+
+  // ------------------------------------------------------------ yardımcı
+
+  function isNum(v) {
+    return typeof v === 'number' && isFinite(v);
+  }
+
+  function fmt(v, digits) {
+    return isNum(v) ? v.toFixed(digits) : DASH;
+  }
+
+  function txt(v) {
+    return (typeof v === 'string' && v.trim()) ? v.trim() : null;
+  }
+
+  function temp(v) {
+    return isNum(v) ? v.toFixed(1) + '°C' : null;
+  }
+
+  function clampPct(v) {
+    return Math.max(0, Math.min(100, v));
+  }
+
+  function setValue(id, v, digits) {
+    var node = $(id + '-pct');
+    if (node) node.textContent = fmt(v, digits);
+  }
+
+  function setBar(id, pct) {
+    var node = $(id + '-bar');
+    if (!node) return;
+    node.style.width = isNum(pct) && pct >= 0 ? clampPct(pct) + '%' : '0%';
+  }
+
+  function setSub(id, parts) {
+    var node = $(id + '-sub');
+    if (!node) return;
+    var text = parts.filter(function (p) { return p; }).join(' · ');
+    node.textContent = text || DASH;
+  }
+
+  function fmtUptime(sec) {
+    if (!isNum(sec) || sec < 0) return DASH;
+    var d = Math.floor(sec / 86400);
+    var h = Math.floor((sec % 86400) / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    if (d > 0) return d + 'g ' + h + 's';
+    if (h > 0) return h + 's ' + m + 'd';
+    return m + 'd';
+  }
+
+  function fmtGb(v) {
+    if (!isNum(v)) return DASH;
+    return v >= 100 ? String(Math.round(v)) : v.toFixed(1);
+  }
+
+  // -------------------------------------------------------------- ekran
+
+  function showScreen(name) {
+    el.screenCode.hidden = name !== 'code';
+    el.screenPanel.hidden = name !== 'panel';
+  }
+
+  function setBanner(text) {
+    el.bannerText.textContent = text;
+    el.banner.classList.add('show');
+  }
+
+  function hideBanner() {
+    el.banner.classList.remove('show');
+  }
+
+  function setLive(on, bannerText) {
+    state.live = !!on;
+    el.screenPanel.classList.toggle('stale', !on);
+    el.liveDot.classList.toggle('live', !!on);
+    if (on) hideBanner();
+    else setBanner(bannerText || 'yeniden bağlanıyor…');
+  }
+
+  // ------------------------------------------------------------ render
+
+  function renderDisks(disks) {
+    var wrap = el.disks;
+    wrap.textContent = '';
+
+    if (!Array.isArray(disks) || disks.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'disk';
+      var top = document.createElement('div');
+      top.className = 'disk-top';
+      var n = document.createElement('span');
+      n.className = 'disk-name';
+      n.textContent = 'DİSK';
+      var s = document.createElement('span');
+      s.className = 'disk-size';
+      s.textContent = DASH;
+      top.appendChild(n);
+      top.appendChild(s);
+      empty.appendChild(top);
+      wrap.appendChild(empty);
+      return;
+    }
+
+    disks.slice(0, 4).forEach(function (d) {
+      d = d || {};
+      var row = document.createElement('div');
+      row.className = 'disk';
+
+      var head = document.createElement('div');
+      head.className = 'disk-top';
+
+      var name = document.createElement('span');
+      name.className = 'disk-name';
+      name.textContent = txt(d.name) || DASH;
+
+      var size = document.createElement('span');
+      size.className = 'disk-size';
+      if (isNum(d.usedGb) && isNum(d.totalGb)) {
+        size.textContent = fmtGb(d.usedGb) + ' / ' + fmtGb(d.totalGb) + ' GB';
+      } else if (isNum(d.totalGb)) {
+        size.textContent = fmtGb(d.totalGb) + ' GB';
+      } else {
+        size.textContent = DASH;
+      }
+
+      head.appendChild(name);
+      head.appendChild(size);
+      row.appendChild(head);
+
+      // pct === -1 → bar yok, yalnız boyut yazılır.
+      if (isNum(d.pct) && d.pct >= 0) {
+        var bar = document.createElement('div');
+        bar.className = 'bar';
+        var fill = document.createElement('i');
+        fill.style.width = clampPct(d.pct) + '%';
+        bar.appendChild(fill);
+        row.appendChild(bar);
+      }
+
+      wrap.appendChild(row);
+    });
+  }
+
+  function renderFrame(f) {
+    setLive(true);
+
+    if (txt(f.host)) el.hostName.textContent = txt(f.host);
+
+    var cpu = f.cpu || {};
+    setValue('cpu', cpu.pct, 1);
+    setBar('cpu', cpu.pct);
+    setSub('cpu', [temp(cpu.temp), txt(cpu.name)]);
+
+    var gpu = f.gpu || {};
+    setValue('gpu', gpu.pct, 1);
+    setBar('gpu', gpu.pct);
+    var vram = (isNum(gpu.vramUsed) && isNum(gpu.vramTotal))
+      ? fmt(gpu.vramUsed, 1) + ' / ' + fmt(gpu.vramTotal, 1) + ' GB'
+      : null;
+    setSub('gpu', [temp(gpu.temp), vram, txt(gpu.name)]);
+
+    var ram = f.ram || {};
+    setValue('ram', ram.pct, 1);
+    setBar('ram', ram.pct);
+    var ramSub = (isNum(ram.used) && isNum(ram.total))
+      ? fmt(ram.used, 1) + ' / ' + fmt(ram.total, 1) + ' GB'
+      : null;
+    setSub('ram', [ramSub]);
+
+    var net = f.net || {};
+    setValue('net', net.downMbps, 1);
+    // Ağ kartında yüzde yok: bar 0–100 Mbit/s ölçeğine göre çizilir.
+    setBar('net', isNum(net.downMbps) ? Math.min(100, net.downMbps) : null);
+    setSub('net', [
+      isNum(net.upMbps) ? '↑ ' + fmt(net.upMbps, 1) : null,
+      isNum(net.pingMs) ? Math.round(net.pingMs) + ' ms' : null,
+      txt(net.iface)
+    ]);
+
+    renderDisks(f.disks);
+    el.uptime.textContent = fmtUptime(f.uptimeSec);
+  }
+
+  // --------------------------------------------------------- bağlantı
+
+  function clearRetry() {
+    if (state.retryTimer !== null) {
+      clearTimeout(state.retryTimer);
+      state.retryTimer = null;
+    }
+  }
+
+  function closeSocket() {
+    var ws = state.ws;
+    state.ws = null;
+    if (!ws) return;
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onclose = null;
+    ws.onerror = null;
+    try { ws.close(1000, 'client'); } catch (e) { /* zaten kapalı */ }
+  }
+
+  function scheduleRetry() {
+    if (state.retryTimer !== null || !state.code) return;
+    state.retryTimer = setTimeout(function () {
+      state.retryTimer = null;
+      if (state.code) connect(state.code);
+    }, RETRY_MS);
+  }
+
+  function connect(code) {
+    clearRetry();
+    closeSocket();
+    state.code = code;
+    state.userClosed = false;
+
+    var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    var url = proto + '//' + location.host + '/ws?role=viewer&code=' + encodeURIComponent(code);
+
+    var ws;
+    try {
+      ws = new WebSocket(url);
+    } catch (e) {
+      setLive(false, 'yeniden bağlanıyor…');
+      scheduleRetry();
+      return;
+    }
+
+    state.ws = ws;
+    ws.onmessage = function (ev) { onMessage(ev.data); };
+    ws.onclose = function (ev) { onClose(ev); };
+    ws.onerror = function () { /* onclose devralır */ };
+  }
+
+  function onMessage(raw) {
+    var msg;
+    try { msg = JSON.parse(raw); } catch (e) { return; }
+    if (!msg || typeof msg !== 'object') return;
+
+    switch (msg.type) {
+      case 'paired':
+        setLive(true);
+        return;
+      case 'waiting':
+        setLive(false, 'PC bekleniyor… SysDash’te “iPad’e bağla”yı aç');
+        return;
+      case 'host_gone':
+        setLive(false, 'PC bağlantısı koptu — yeniden bağlanıyor…');
+        return;
+      case 'viewer_joined':
+      case 'viewer_left':
+        return;
+      default:
+        renderFrame(msg);
+    }
+  }
+
+  function onClose(ev) {
+    state.ws = null;
+
+    if (state.userClosed) {
+      state.userClosed = false;
+      return;
+    }
+
+    if (ev.code === 4404) {
+      backToCode('Kod bulunamadı. PC’deki 6 haneli kodu kontrol et.');
+      return;
+    }
+    if (ev.code === 4429) {
+      backToCode('Çok fazla deneme. Bir dakika sonra tekrar dene.');
+      return;
+    }
+    if (ev.code === 4401) {
+      setLive(false, 'PC bağlantısı koptu — yeniden bağlanıyor…');
+      scheduleRetry();
+      return;
+    }
+
+    setLive(false, 'yeniden bağlanıyor…');
+    scheduleRetry();
+  }
+
+  function backToCode(message) {
+    clearRetry();
+    closeSocket();
+    state.code = null;
+    showScreen('code');
+    el.codeInput.value = '';
+    el.connectBtn.disabled = true;
+    el.codeError.textContent = message || '';
+    hideBanner();
+    try { el.codeInput.focus(); } catch (e) { /* yok say */ }
+  }
+
+  function start(code) {
+    if (!/^\d{6}$/.test(code)) {
+      el.codeError.textContent = 'Kod 6 haneli olmalı.';
+      return;
+    }
+    if (state.code === code && state.ws) return; // aynı koda ikinci kez bağlanma
+    el.codeError.textContent = '';
+    showScreen('panel');
+    setLive(false, 'bağlanıyor…');
+    connect(code);
+  }
+
+  // ------------------------------------------------------------- olaylar
+
+  el.codeInput.addEventListener('input', function () {
+    var digits = el.codeInput.value.replace(/\D/g, '').slice(0, 6);
+    if (el.codeInput.value !== digits) el.codeInput.value = digits;
+    el.codeError.textContent = '';
+    el.connectBtn.disabled = digits.length !== 6;
+    if (digits.length === 6) start(digits);
+  });
+
+  el.codeForm.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    start(el.codeInput.value.replace(/\D/g, '').slice(0, 6));
+  });
+
+  el.disconnect.addEventListener('click', function () {
+    state.userClosed = true;
+    clearRetry();
+    closeSocket();
+    state.code = null;
+    showScreen('code');
+    el.codeInput.value = '';
+    el.connectBtn.disabled = true;
+    el.codeError.textContent = '';
+    hideBanner();
+    try { el.codeInput.focus(); } catch (e) { /* yok say */ }
+  });
+
+  window.addEventListener('online', function () {
+    if (state.code && !state.ws) connect(state.code);
+  });
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && state.code && !state.ws) connect(state.code);
+  });
+
+  setInterval(function () {
+    var d = new Date();
+    var p = function (n) { return n < 10 ? '0' + n : String(n); };
+    el.clock.textContent = p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }, 1000);
+
+  try { el.codeInput.focus(); } catch (e) { /* yok say */ }
+})();
+</script>
+</body>
+</html>
