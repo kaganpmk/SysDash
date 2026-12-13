@@ -1,7 +1,12 @@
 ; SysDash - Inno Setup kurulum tanimi
 ; Surum ve meta bilgileri SysDash/SysDash.csproj ile ayni tutulmali.
+; Surum ISCC'ye /DMyAppVersion=1.3.1 ile verilir (CI csproj'dan okur); elle
+; derlerken asagidaki varsayilan kullanilir. Buraya sabit yazmak, kurulumun
+; exe surumunden farkli etiketlenmesine yol aciyordu (v1.3.1 kurulumu 1.3.0 gorunuyordu).
 #define MyAppName "SysDash"
-#define MyAppVersion "1.3.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.3.1"
+#endif
 #define MyAppPublisher "Pamuk Tech"
 #define MyAppURL "https://github.com/kaganpmk/SysDash"
 #define MyAppExeName "SysDash.exe"

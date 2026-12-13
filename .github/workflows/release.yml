@@ -37,6 +37,7 @@ jobs:
             throw "Etiket ($tag) ile csproj surumu (v$projVersion) uyusmuyor."
           }
           "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$projVersion" >> $env:GITHUB_OUTPUT
 
       - name: Publish (single-file, self-contained)
         run: >
@@ -51,7 +52,7 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" Installer\SysDash.iss
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=${{ steps.version.outputs.version }} Installer\SysDash.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
       - name: Stage release files

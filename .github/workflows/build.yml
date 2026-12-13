@@ -42,7 +42,8 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" Installer\SysDash.iss
+          $version = (Select-String -Path SysDash/SysDash.csproj -Pattern '<Version>([^<]+)</Version>').Matches[0].Groups[1].Value
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /DMyAppVersion=$version Installer\SysDash.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
       - name: Upload CI artifacts
