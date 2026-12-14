@@ -8,6 +8,12 @@
 
 Gercek zamanli sistem izleyici. CPU, GPU, VRAM, RAM, ag hizi, ping, disk dolulugu ve calisma suresini tek panelde gosterir.
 
+> **Yeni mimari (v2, gelistirme asamasinda — `rust-agent` branch'i):** Masaustu paneli kaldirildi.
+> PC'de artik pencere acmayan bir **Rust ajani** calisiyor (`agent/`), veriyi
+> `sysdash.alperpamuk.me` uzerindeki role'ye gonderiyor; arayuz **tarayicida** aciliyor ve
+> **6 haneli kod + sifre** ile giriliyor. Olculen: **21.7 MB RAM · %0.26 CPU · 0.71 MB exe**
+> (v1 WPF: 270 MB · %4.9 · 73 MB). Asagidaki v1 bolumu yayindaki surum icin gecerlidir.
+
 ![SysDash — masaustu kurulumu, iPad'de canli panel](docs/setup-hero.jpg)
 
 ---
