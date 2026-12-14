@@ -38,7 +38,8 @@ function handleHealth(request) {
   return json({
     ok: true,
     service: 'sysdash-remote',
-    protocol: 1,
+    protocol: 2,
+    auth: 'challenge-response',
     ts: Date.now(),
   });
 }

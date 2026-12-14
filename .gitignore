@@ -42,8 +42,12 @@ tools/**/obj/
 .kanban/
 
 ## Wrangler yerel durumu
-remote/.wrangler/
-remote/node_modules/
+relay/.wrangler/
+relay/node_modules/
+relay/tmp/
 
 ## Setup fotografi adaylari (arastirma ciktisi, kaynak URL listesi docs/setup-candidates-sources.md)
 docs/setup-candidates/
+
+## Rust ajan derleme ciktilari
+agent/target/

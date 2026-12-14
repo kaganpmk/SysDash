@@ -1,0 +1,5 @@
+# Bu makinede MSYS2 gcc'si bozuk (cc1.exe DLL yukleyemiyor, exit 127), bu yuzden
+# varsayilan `x86_64-w64-mingw32-gcc` linker'i calismiyor. Rust'in kendi
+# `rust-lld`'si sysroot'tan cozulur ve mingw PE/COFF baglamayi sorunsuz yapar.
+[target.x86_64-pc-windows-gnu]
+linker = "rust-lld"

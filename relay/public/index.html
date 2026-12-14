@@ -151,6 +151,31 @@
     box-shadow: 0 0 0 4px rgba(169, 241, 254, .08);
   }
 
+  .pass-input {
+    width: min(86vw, 420px);
+    height: clamp(52px, 8vmin, 62px);
+    padding: 0 18px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: clamp(16px, 2.6vmin, 19px);
+    letter-spacing: .18em;
+    text-align: center;
+    caret-color: var(--accent);
+    outline: none;
+    transition: border-color .2s ease, box-shadow .2s ease;
+  }
+  .pass-input::placeholder {
+    color: rgba(124, 135, 152, .45);
+    letter-spacing: .1em;
+  }
+  .pass-input:focus {
+    border-color: rgba(169, 241, 254, .45);
+    box-shadow: 0 0 0 4px rgba(169, 241, 254, .08);
+  }
+
   .btn {
     width: min(86vw, 420px);
     min-height: 56px;
@@ -470,11 +495,14 @@
 <!-- ------------------------------------------------------- ekran 1 -->
 <section id="screen-code" class="code-screen">
   <div class="brand"><span class="dot"></span><b>SYSDASH</b><span>REMOTE</span></div>
-  <p class="hint">PC'deki SysDash'te <b>“iPad'e bağla”</b> penceresini aç, oradaki 6 haneli kodu buraya yaz.</p>
+  <p class="hint">PC'deki SysDash'te <b>“iPad'e bağla”</b> penceresini aç; oradaki <b>6 haneli kodu</b> ve <b>şifreyi</b> buraya yaz.</p>
   <form id="code-form" class="code-form" autocomplete="off" novalidate>
     <input id="code-input" class="code-input" type="text" inputmode="numeric" pattern="[0-9]*"
            maxlength="6" placeholder="······" aria-label="6 haneli bağlantı kodu"
-           autocomplete="one-time-code" enterkeyhint="go" spellcheck="false" autofocus>
+           autocomplete="one-time-code" enterkeyhint="next" spellcheck="false" autofocus>
+    <input id="pass-input" class="pass-input" type="password" placeholder="şifre"
+           aria-label="SysDash şifresi" autocomplete="off" autocapitalize="off"
+           autocorrect="off" spellcheck="false" enterkeyhint="go">
     <button id="connect-btn" class="btn" type="submit" disabled>Bağlan</button>
   </form>
   <p id="code-error" class="error" role="alert"></p>
@@ -569,6 +597,7 @@
     screenPanel: $('screen-panel'),
     codeForm: $('code-form'),
     codeInput: $('code-input'),
+    passInput: $('pass-input'),
     connectBtn: $('connect-btn'),
     codeError: $('code-error'),
     hostName: $('host-name'),
@@ -581,6 +610,8 @@
 
   var state = {
     code: null,
+    // Şifre YALNIZ bellekte: localStorage/sessionStorage'a yazılmaz.
+    password: null,
     ws: null,
     retryTimer: null,
     userClosed: false,
@@ -640,6 +671,54 @@
   function fmtGb(v) {
     if (!isNum(v)) return DASH;
     return v >= 100 ? String(Math.round(v)) : v.toFixed(1);
+  }
+
+  // -------------------------------------------------- kimlik doğrulama
+
+  function bytesToHex(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+    }
+    return out;
+  }
+
+  // key   = PBKDF2-SHA256(şifre, salt = kod, 100_000 tur, 32 bayt)
+  // proof = HMAC-SHA256(key, nonce) → 64 hex
+  // Yalnız WebCrypto; harici kütüphane yok.
+  function computeProof(password, code, nonce) {
+    var enc = new TextEncoder();
+    return crypto.subtle
+      .importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits'])
+      .then(function (baseKey) {
+        return crypto.subtle.deriveBits(
+          { name: 'PBKDF2', salt: enc.encode(code), iterations: 100000, hash: 'SHA-256' },
+          baseKey,
+          256
+        );
+      })
+      .then(function (bits) {
+        return crypto.subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      })
+      .then(function (hmacKey) {
+        return crypto.subtle.sign('HMAC', hmacKey, enc.encode(nonce));
+      })
+      .then(function (sig) { return bytesToHex(sig); });
+  }
+
+  function onChallenge(nonce) {
+    if (!state.password || !state.code || !state.ws) return;
+    if (typeof nonce !== 'string' || nonce.length === 0) return;
+    setLive(false, 'doğrulanıyor…');
+    computeProof(state.password, state.code, nonce)
+      .then(function (proof) {
+        if (!state.ws) return;
+        state.ws.send(JSON.stringify({ type: 'auth_proof', proof: proof }));
+      })
+      .catch(function () {
+        backToCode('Tarayıcı kimlik doğrulamayı hesaplayamadı (WebCrypto gerekli).', true);
+      });
   }
 
   // -------------------------------------------------------------- ekran
@@ -828,6 +907,12 @@
     if (!msg || typeof msg !== 'object') return;
 
     switch (msg.type) {
+      case 'auth_challenge':
+        onChallenge(msg.nonce);
+        return;
+      case 'auth_failed':
+        backToCode('Şifre yanlış. Tekrar dene.', true);
+        return;
       case 'paired':
         setLive(true);
         return;
@@ -854,11 +939,15 @@
     }
 
     if (ev.code === 4404) {
-      backToCode('Kod bulunamadı. PC’deki 6 haneli kodu kontrol et.');
+      backToCode('Kod bulunamadı. PC’deki 6 haneli kodu kontrol et.', false);
       return;
     }
     if (ev.code === 4429) {
-      backToCode('Çok fazla deneme. Bir dakika sonra tekrar dene.');
+      backToCode('Çok fazla yanlış deneme. 10 dakika sonra tekrar dene.', false);
+      return;
+    }
+    if (ev.code === 4403) {
+      backToCode('Şifre yanlış. Tekrar dene.', true);
       return;
     }
     if (ev.code === 4401) {
@@ -871,24 +960,34 @@
     scheduleRetry();
   }
 
-  function backToCode(message) {
+  function backToCode(message, keepCode) {
     clearRetry();
     closeSocket();
     state.code = null;
+    state.password = null;
     showScreen('code');
-    el.codeInput.value = '';
+    if (!keepCode) el.codeInput.value = '';
+    el.passInput.value = '';
     el.connectBtn.disabled = true;
     el.codeError.textContent = message || '';
     hideBanner();
-    try { el.codeInput.focus(); } catch (e) { /* yok say */ }
+    try {
+      (el.codeInput.value.length === 6 ? el.passInput : el.codeInput).focus();
+    } catch (e) { /* yok say */ }
   }
 
-  function start(code) {
+  function start(code, password) {
     if (!/^\d{6}$/.test(code)) {
       el.codeError.textContent = 'Kod 6 haneli olmalı.';
       return;
     }
+    if (!password) {
+      el.codeError.textContent = 'Şifre gerekli.';
+      try { el.passInput.focus(); } catch (e) { /* yok say */ }
+      return;
+    }
     if (state.code === code && state.ws) return; // aynı koda ikinci kez bağlanma
+    state.password = password; // yalnız bellekte
     el.codeError.textContent = '';
     showScreen('panel');
     setLive(false, 'bağlanıyor…');
@@ -897,17 +996,29 @@
 
   // ------------------------------------------------------------- olaylar
 
+  function syncConnectBtn() {
+    var digits = el.codeInput.value.replace(/\D/g, '');
+    el.connectBtn.disabled = !(digits.length === 6 && el.passInput.value.length > 0);
+  }
+
   el.codeInput.addEventListener('input', function () {
     var digits = el.codeInput.value.replace(/\D/g, '').slice(0, 6);
     if (el.codeInput.value !== digits) el.codeInput.value = digits;
     el.codeError.textContent = '';
-    el.connectBtn.disabled = digits.length !== 6;
-    if (digits.length === 6) start(digits);
+    syncConnectBtn();
+    if (digits.length === 6) {
+      try { el.passInput.focus(); } catch (e) { /* yok say */ }
+    }
+  });
+
+  el.passInput.addEventListener('input', function () {
+    el.codeError.textContent = '';
+    syncConnectBtn();
   });
 
   el.codeForm.addEventListener('submit', function (ev) {
     ev.preventDefault();
-    start(el.codeInput.value.replace(/\D/g, '').slice(0, 6));
+    start(el.codeInput.value.replace(/\D/g, '').slice(0, 6), el.passInput.value);
   });
 
   el.disconnect.addEventListener('click', function () {
@@ -915,8 +1026,10 @@
     clearRetry();
     closeSocket();
     state.code = null;
+    state.password = null;
     showScreen('code');
     el.codeInput.value = '';
+    el.passInput.value = '';
     el.connectBtn.disabled = true;
     el.codeError.textContent = '';
     hideBanner();
