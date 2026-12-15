@@ -47,7 +47,7 @@ static START: OnceLock<Instant> = OnceLock::new();
 
 fn log(msg: &str) {
     let t = START.get_or_init(Instant::now).elapsed().as_secs_f64();
-    eprintln!("[sysdash +{t:6.1}s] {msg}");
+    crate::log_line(&format!("[sysdash +{t:6.1}s] {msg}"));
 }
 
 /// Röle ucunu çözer: **ortam > config > varsayılan**.

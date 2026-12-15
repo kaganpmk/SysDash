@@ -26,14 +26,13 @@ use std::time::Duration;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Console::{
-    GetConsoleMode, GetConsoleWindow, GetStdHandle, ReadConsoleW, SetConsoleMode, CONSOLE_MODE,
+    FreeConsole, GetConsoleMode, GetStdHandle, ReadConsoleW, SetConsoleMode, CONSOLE_MODE,
     ENABLE_ECHO_INPUT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
 };
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
 
 const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: windows::core::PCWSTR = w!("SysDashAgent");
@@ -44,7 +43,7 @@ fn main() {
 
     // Dongu modu = arka plan: konsol penceresini gizle (oturum acilisinda gorunmesin).
     if args.is_empty() {
-        hide_console_window();
+        detach_console();
     }
 
     wmi::init();
@@ -73,13 +72,12 @@ fn main() {
     }
 }
 
-/// Dongu modunda konsol penceresini gizler (arka plan sureci).
+/// Dongu modunda konsolu tamamen birakir (arka plan sureci).
 ///
-/// Yalniz stdout gercekten bir konsola bagliysa gizler: otomatik baslatmada
-/// Windows konsol penceresi acar ve o gizlenmeli. Cikti bir boruya/dosyaya
-/// yonlendirilmisse (test, log) gizlenecek pencere yoktur — ust surecin
-/// konsolu yanlislikla gizlenmez.
-fn hide_console_window() {
+/// `ShowWindow(SW_HIDE)` yalniz pencereyi gizler; konsol nesnesi ve tamponlari
+/// surecte kalir (olculdu: 21 MB -> 44 MB). `FreeConsole` konsolu birakir:
+/// pencere acilmaz, bellek geri doner. Loglar bundan sonra dosyaya yazilir.
+fn detach_console() {
     unsafe {
         let mut mode = CONSOLE_MODE(0);
         let is_console = match GetStdHandle(STD_OUTPUT_HANDLE) {
@@ -89,11 +87,38 @@ fn hide_console_window() {
         if !is_console {
             return;
         }
-        let hwnd = GetConsoleWindow();
-        if !hwnd.is_invalid() {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        let _ = FreeConsole();
+    }
+    open_log_file();
+}
+
+/// `%APPDATA%\SysDash\agent.log` — 512 KB'i asarsa sifirlanir.
+fn open_log_file() {
+    let dir = config::dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("agent.log");
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > 512 * 1024 {
+            let _ = std::fs::remove_file(&path);
         }
     }
+    if let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = LOG.set(std::sync::Mutex::new(file));
+    }
+}
+
+static LOG: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+
+/// Tek log yolu: konsol varsa stderr, yoksa dosya. `net.rs` de bunu kullanir.
+pub fn log_line(msg: &str) {
+    if let Some(file) = LOG.get() {
+        if let Ok(mut f) = file.lock() {
+            let _ = writeln!(f, "{msg}");
+            let _ = f.flush();
+            return;
+        }
+    }
+    eprintln!("{msg}");
 }
 
 fn print_help() {
