@@ -2,20 +2,28 @@
 //!
 //! Akış:
 //! ```text
-//! bağlan (wss://…/ws?role=host&code=NNNNNN)
+//! kullanıcı `Connect` → bağlan (wss://…/ws?role=host&code=NNNNNN)
 //!   röle {"type":"auth_need"}      → nonce üret → {"type":"auth_challenge","nonce":…}
 //!   röle {"type":"auth_proof",…}   → HMAC doğrula → {"type":"auth_result","ok":true|false}
 //!   ok:true olana kadar TEK KARE YOK; sonra saniyede bir kare
+//!   röle {"type":"viewer_joined"}  → viewer sayısı +1 → durum `Connected`
+//!   röle {"type":"viewer_left"}    → viewer sayısı −1 → 5 dk sayacı başlar
 //! ```
+//!
+//! **Bağlı değilken hiçbir ağ trafiği yoktur**: `Connect` basılmadan WS açılmaz,
+//! ping atılmaz (ping yalnız kare üretilirken, yani bağlıyken çalışır).
+//!
+//! **5 dakika kuralı:** bağlandıktan sonra 5 dk içinde viewer gelmezse ya da son
+//! viewer ayrıldıktan sonra 5 dk boyunca kimse gelmezse bağlantı otomatik kopar
+//! (`Not connected`).
 //!
 //! Bağlantı koparsa 1, 2, 4, 8, 15, 15… sn üstel geri çekilme; kod değişmez.
 //!
 //! TLS: Windows'ta `native-tls` = **SChannel** (OpenSSL yok, C derleyicisi yok).
-//! `rustls` denendi; bu makinede `cc1.exe` bozuk olduğu için `ring` derlenemiyor
-//! (bkz. kart özeti), bu yüzden SChannel'a düşüldü.
 
 use std::io;
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -27,6 +35,7 @@ use crate::auth;
 use crate::code;
 use crate::config;
 use crate::sensors;
+use crate::ui;
 
 /// Varsayılan röle ucu (PROTOCOL §1).
 pub const DEFAULT_RELAY_URL: &str = "wss://sysdash.alperpamuk.me/ws";
@@ -43,11 +52,61 @@ const NONCE_TTL: Duration = Duration::from_secs(60);
 /// Kare aralığı (PROTOCOL §3: saniyede bir).
 const FRAME_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Viewer yokken bağlantının açık kalma süresi (kart: 5 dakika).
+const IDLE_LIMIT: Duration = Duration::from_secs(300);
+
 static START: OnceLock<Instant> = OnceLock::new();
+
+/// Son viewer görülme anı (süreç başından itibaren ms).
+static LAST_VIEWER_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// 5 dk sayacını sıfırlar: bağlantı kuruldu, viewer katıldı/ayrıldı.
+fn touch_viewer() {
+    LAST_VIEWER_MS.store(now_ms(), Ordering::Relaxed);
+}
+
+/// Viewer yokken 5 dk doldu mu?
+fn idle_expired() -> bool {
+    now_ms().saturating_sub(LAST_VIEWER_MS.load(Ordering::Relaxed))
+        >= IDLE_LIMIT.as_millis() as u64
+}
+
+/// Şifre değişti sinyali: her `Save` bir artırır.
+///
+/// Ajan döngüsü her turda (50 ms okuma yoklaması) bu sayacı okur; değiştiyse
+/// çalışan oturumu keser ve **aynı süreç içinde** yeni anahtarla yeniden bağlanır.
+/// Böylece "şifre kaydedildi ama süreç eski anahtarı bellekte tutuyor" kusuru olmaz.
+pub fn request_reconnect() {
+    ui::bump_generation();
+}
+
+fn generation() -> u64 {
+    ui::connect_generation()
+}
+
+/// `d` boyunca uyur; bağlantı kontrolü değişirse (Connect/Disconnect/şifre) erken
+/// döner (`true`).
+fn sleep_interruptible(d: Duration, gen: u64) -> bool {
+    let deadline = Instant::now() + d;
+    loop {
+        if generation() != gen {
+            return true;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        std::thread::sleep((deadline - now).min(Duration::from_millis(100)));
+    }
+}
 
 fn log(msg: &str) {
     let t = START.get_or_init(Instant::now).elapsed().as_secs_f64();
-    crate::log_line(&format!("[sysdash +{t:6.1}s] {msg}"));
+    crate::log_line(&format!("[system-dashboard +{t:6.1}s] {msg}"));
 }
 
 /// Röle ucunu çözer: **ortam > config > varsayılan**.
@@ -73,26 +132,60 @@ fn endpoint(base: &str, code: &str) -> String {
     format!("{base}{sep}role=host&code={code}")
 }
 
-/// Ajanın ana döngüsü: bağlan → doğrula → 1 Hz kare; kopunca geri çekil.
+/// Ajanın ana döngüsü: `Connect` bekle → bağlan → doğrula → 1 Hz kare.
+///
+/// `Connect` basılmadıkça **hiçbir ağ işlemi yapılmaz** (WS yok, ping yok).
+/// Şifre henüz belirlenmemişse bağlanılmaz; kullanıcıya `Set a password first`
+/// bildirilir ve istek kapatılır.
 pub fn run() -> Result<(), String> {
-    let key = match config::load_key() {
-        Some(k) => k,
-        None => {
-            log("şifre belirlenmemiş, --set-password ile belirleyin");
-            return Err("şifre belirlenmemiş, --set-password".to_string());
-        }
-    };
-
-    let code = code::code();
-    let url = endpoint(&relay_url(), &code);
-    log(&format!("kod {code} · röle {url}"));
-
+    let code = code::code_cached().to_string();
     let mut sensors = sensors::Sensors::new();
     sensors.warm_up(Duration::from_millis(400));
 
     let mut attempt = 0usize;
+    let mut was_requested = false;
+    // Sayac surec basinda sifirlanir: `Connect`'ten once gecen sure sayilmaz.
+    touch_viewer();
     loop {
-        match session(&url, &key, &mut sensors) {
+        let requested = ui::connect_requested();
+        // Yeni `Connect` istegi: 5 dk sayaci bu andan baslar. Aksi halde uygulama
+        // 5 dk bos bekledikten sonra basilan `Connect` aninda kopardi.
+        if requested && !was_requested {
+            touch_viewer();
+        }
+        was_requested = requested;
+
+        // Bağlı değil: ağ trafiği yok.
+        if !requested {
+            ui::set_status(ui::Status::NotConnected);
+            attempt = 0;
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+
+        // 5 dk kuralı (bağlantı denemeleri arasında da işler).
+        if ui::viewers() == 0 && idle_expired() {
+            log("5 dk boyunca viewer gelmedi, bağlantı kesiliyor");
+            ui::disconnect();
+            continue;
+        }
+
+        let gen = ui::connect_generation();
+        let key = match config::load_key() {
+            Some(k) => k,
+            None => {
+                log("şifre yok: önce şifre kaydedilmeli");
+                ui::toast("Set a password first");
+                ui::disconnect();
+                continue;
+            }
+        };
+
+        let url = endpoint(&relay_url(), &code);
+        log(&format!("kod {code} · röle {url}"));
+        ui::set_status(ui::Status::Connecting);
+
+        match session(&url, &key, &mut sensors, gen) {
             // Oturum doğrulandıysa geri çekilmeyi sıfırla: kopma sonrası ilk
             // bekleme yine 1 sn olur (1, 2, 4, …).
             Ok(true) => attempt = 0,
@@ -100,18 +193,45 @@ pub fn run() -> Result<(), String> {
             Err(e) => log(&format!("bağlantı hatası: {e}")),
         }
 
+        // Oturum bitti: viewer sayacı sıfırlanır (durum satırına dokunmadan).
+        ui::clear_viewers();
+
+        if !ui::connect_requested() {
+            ui::set_status(ui::Status::NotConnected);
+            continue;
+        }
+        if idle_expired() {
+            log("5 dk boyunca viewer gelmedi, bağlantı kesiliyor");
+            ui::disconnect();
+            continue;
+        }
+
         let wait = BACKOFF_SECS[attempt.min(BACKOFF_SECS.len() - 1)];
         attempt = (attempt + 1).min(BACKOFF_SECS.len() - 1);
         log(&format!("{wait} sn sonra yeniden bağlanılacak"));
-        std::thread::sleep(Duration::from_secs(wait));
+        ui::set_status(ui::Status::Connecting);
+        if sleep_interruptible(Duration::from_secs(wait), gen) {
+            attempt = 0;
+        }
     }
 }
 
 /// Tek bir bağlantı oturumu. Dönüş: oturum boyunca kimlik doğrulaması geçildi mi.
-fn session(url: &str, key: &[u8; 32], sensors: &mut sensors::Sensors) -> Result<bool, String> {
+///
+/// `gen` çağrı anındaki bağlantı nesli; değişirse (Disconnect / şifre) oturum kesilir.
+fn session(
+    url: &str,
+    key: &[u8; 32],
+    sensors: &mut sensors::Sensors,
+    gen: u64,
+) -> Result<bool, String> {
     let (mut ws, _resp) = connect(url).map_err(|e| format!("connect: {e}"))?;
     set_read_timeout(&ws, Some(READ_POLL)).map_err(|e| format!("read timeout: {e}"))?;
     log("bağlandı, kimlik doğrulaması bekleniyor");
+    // Röleye bağlıyız ama henüz viewer yok: `Waiting for device…`.
+    ui::set_status(ui::Status::Waiting);
+    // 5 dk sayacı bağlantı anından başlar.
+    touch_viewer();
 
     let mut nonces: Vec<(String, Instant)> = Vec::new();
     let mut authed = false;
@@ -119,6 +239,18 @@ fn session(url: &str, key: &[u8; 32], sensors: &mut sensors::Sensors) -> Result<
     let mut next_frame = Instant::now();
 
     loop {
+        // Kullanıcı `Disconnect` dedi ya da şifre değişti mi?
+        if generation() != gen {
+            log("bağlantı kontrolü değişti, oturum kesiliyor");
+            return Ok(ever_authed);
+        }
+        // 5 dk kuralı: viewer yoksa ve süre dolduysa kopar.
+        if ui::viewers() == 0 && idle_expired() {
+            log("5 dk boyunca viewer gelmedi, oturum kesiliyor");
+            ui::disconnect();
+            return Ok(ever_authed);
+        }
+
         match ws.read() {
             Ok(Message::Text(text)) => {
                 if let Some(ok) = handle_text(text.as_str(), &mut ws, key, &mut nonces)? {
@@ -126,7 +258,7 @@ fn session(url: &str, key: &[u8; 32], sensors: &mut sensors::Sensors) -> Result<
                         authed = true;
                         ever_authed = true;
                         next_frame = Instant::now();
-                        log("kimlik doğrulandı, kare akışı başlıyor");
+                        log("viewer doğrulandı, kare akışı başlıyor");
                     } else {
                         log("kimlik doğrulanamadı, kare gönderilmiyor");
                     }
@@ -205,11 +337,17 @@ fn handle_text(
             Ok(Some(ok))
         }
         "viewer_joined" => {
-            log("viewer katıldı");
+            // Durum satırı yalnız gerçek viewer varken `Connected` yazar.
+            ui::add_viewer(1);
+            touch_viewer();
+            log(&format!("viewer katıldı (toplam {})", ui::viewers()));
             Ok(None)
         }
         "viewer_left" => {
-            log("viewer ayrıldı");
+            ui::add_viewer(-1);
+            // Son viewer ayrıldı: 5 dk sayacı buradan başlar.
+            touch_viewer();
+            log(&format!("viewer ayrıldı (toplam {})", ui::viewers()));
             Ok(None)
         }
         "auth_failed" => {
@@ -282,5 +420,10 @@ mod tests {
         std::env::set_var("SYSDASH_RELAY_URL", "   ");
         assert_ne!(relay_url(), "   ", "bos ortam degiskeni yok sayilmali");
         std::env::remove_var("SYSDASH_RELAY_URL");
+    }
+
+    #[test]
+    fn idle_limit_is_five_minutes() {
+        assert_eq!(IDLE_LIMIT, Duration::from_secs(300));
     }
 }

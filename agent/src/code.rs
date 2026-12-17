@@ -99,6 +99,16 @@ pub fn code() -> String {
     format!("{n:06}")
 }
 
+/// `code()` sonucunu surec omru boyunca onbellekler.
+///
+/// Kod donanima bagli ve sabit; WMI sorgulari (ProcessorId, disk seri no)
+/// yuz milisaniyeler surdugu icin pencere/ajan dongusunde tekrar tekrar
+/// hesaplanmaz.
+pub fn code_cached() -> &'static str {
+    static CACHE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    CACHE.get_or_init(code)
+}
+
 /// Test/teshis icin: hangi bilesenler okunabildi.
 #[allow(dead_code)] // yalniz testlerden cagrilir
 pub fn components() -> [(&'static str, Option<String>); 4] {

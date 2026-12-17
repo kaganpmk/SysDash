@@ -1,98 +1,131 @@
-//! SysDash ajani — arka plan sureci, pencere/tepsi YOK.
+//! System Dashboard ajanı — **uygulama = pencere**.
+//!
+//! Pencere açıkken yaşar; `Connect` ile röleye bağlanır ve saniyede bir kare
+//! gönderir; pencere kapanınca (`Close` veya X) süreç tamamen çıkar. Gizli arka
+//! plan modu ve konsol ayırma (`FreeConsole`) yoktur.
 //!
 //! CLI (PROTOCOL.md §5):
-//!   --code          6 haneli kodu yazar, cikar
-//!   --once          tek kare JSON basar, cikar
-//!   --set-password  konsoldan sifre alir, PBKDF2 -> DPAPI -> config
-//!   --install       HKCU\...\Run altina SysDashAgent ekler
-//!   --uninstall     ayni degeri siler
-//!   (bayraksiz)     1 Hz kare dongusu (bu kartta stdout'a)
+//!   --code          6 haneli kodu yazar, çıkar
+//!   --once          tek kare JSON basar, çıkar
+//!   --set-password  konsoldan şifre alır, PBKDF2 -> DPAPI -> config
+//!   --help          bu listeyi yazar
+//!   (bayraksız)     pencere açılır; bağlantı `Connect` düğmesiyle kurulur
 //!
-//! Alt sistem `console`: CLI ciktisi cmd/PowerShell/bash hepsinde calisir. Dongu
-//! modunda (bayraksiz) konsol penceresi hemen gizlenir — arka planda pencere gorunmez.
+//! Alt sistem `windows`: çift tıklamada konsol penceresi açılmaz. CLI bayrakları
+//! için üst sürecin konsoluna bağlanılır (`AttachConsole`).
+
+#![windows_subsystem = "windows"]
 
 mod auth;
 mod code;
 mod config;
 mod frame;
+mod install;
 mod net;
 mod sensors;
+mod ui;
 mod wmi;
 
 use std::ffi::c_void;
 use std::io::{self, Write};
 use std::time::Duration;
 
-use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::System::Console::{
-    FreeConsole, GetConsoleMode, GetStdHandle, ReadConsoleW, SetConsoleMode, CONSOLE_MODE,
-    ENABLE_ECHO_INPUT, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    AttachConsole, GetConsoleMode, GetStdHandle, ReadConsoleW, SetConsoleMode, CONSOLE_MODE,
+    ENABLE_ECHO_INPUT, ATTACH_PARENT_PROCESS, STD_INPUT_HANDLE,
 };
-use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
-};
-
-const RUN_KEY: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE: windows::core::PCWSTR = w!("SysDashAgent");
 
 fn main() {
+    // `uninstall.exe` (bu exe'nin kopyası) kaldırma modunda çalışır.
+    if install::is_uninstaller() {
+        if let Err(e) = install::uninstall() {
+            eprintln!("uninstall: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = args.first().map(|s| s.as_str()).unwrap_or("");
 
-    // Dongu modu = arka plan: konsol penceresini gizle (oturum acilisinda gorunmesin).
-    if args.is_empty() {
-        detach_console();
-    }
-
-    wmi::init();
-
     let result = match flag {
-        "--code" => cmd_code(),
-        "--once" => cmd_once(),
-        "--set-password" => cmd_set_password(),
-        "--install" => cmd_install(),
-        "--uninstall" => cmd_uninstall(),
+        "--code" => {
+            attach_parent_console();
+            cmd_code()
+        }
+        "--once" => {
+            attach_parent_console();
+            cmd_once()
+        }
+        "--set-password" => {
+            attach_parent_console();
+            cmd_set_password()
+        }
         "--help" | "-h" | "/?" => {
+            attach_parent_console();
             print_help();
             Ok(())
         }
-        "" => net::run(),
+        // `--settings` eski kısayollarla uyumluluk için: pencere zaten her zaman açılır.
+        "" | "--settings" => run_app(),
         other => {
-            eprintln!("bilinmeyen bayrak: {other}");
+            attach_parent_console();
+            eprintln!("unknown flag: {other}");
             print_help();
             std::process::exit(2);
         }
     };
 
     if let Err(e) = result {
-        eprintln!("hata: {e}");
+        eprintln!("error: {e}");
         std::process::exit(1);
     }
 }
 
-/// Dongu modunda konsolu tamamen birakir (arka plan sureci).
+/// CLI bayrakları için üst sürecin konsoluna bağlanır.
 ///
-/// `ShowWindow(SW_HIDE)` yalniz pencereyi gizler; konsol nesnesi ve tamponlari
-/// surecte kalir (olculdu: 21 MB -> 44 MB). `FreeConsole` konsolu birakir:
-/// pencere acilmaz, bellek geri doner. Loglar bundan sonra dosyaya yazilir.
-fn detach_console() {
+/// Alt sistem `windows` olduğu için çift tıklamada konsol yok; ama `cmd`/PowerShell'den
+/// çalıştırıldığında çıktı görünmeli. Rust'in stdio tanıtıcıları ilk kullanımda
+/// `GetStdHandle` ile alındığı için bu çağrı herhangi bir çıktıdan **önce** yapılır.
+fn attach_parent_console() {
     unsafe {
-        let mut mode = CONSOLE_MODE(0);
-        let is_console = match GetStdHandle(STD_OUTPUT_HANDLE) {
-            Ok(h) => GetConsoleMode(h, &mut mode).is_ok(),
-            Err(_) => false,
-        };
-        if !is_console {
-            return;
-        }
-        let _ = FreeConsole();
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
     }
-    open_log_file();
 }
 
-/// `%APPDATA%\SysDash\agent.log` — 512 KB'i asarsa sifirlanir.
+/// Uygulama modu: kurulum + tek örnek + ajan iş parçacığı + pencere.
+///
+/// Pencere kapanınca `ui::run` döner, `main` biter, süreç çıkar; ajan iş parçacığı
+/// de süreçle birlikte olur (ayrı bir kapatma yolu yok).
+fn run_app() -> Result<(), String> {
+    wmi::init();
+    open_log_file();
+
+    // Kurulum: %LOCALAPPDATA%\Programs\SystemDashboard + uninstall.exe + Run kaydı.
+    if let Err(e) = install::ensure() {
+        log_line(&format!("kurulum: {e}"));
+    }
+
+    // Tek örnek: ikinci kopya çalışan pencereyi öne getirir ve çıkar.
+    match ui::acquire_single_instance()? {
+        ui::Instance::Second => {
+            ui::signal_show();
+            return Ok(());
+        }
+        ui::Instance::First => {}
+    }
+
+    // Ajan iş parçacığı: `Connect` bekler; bağlıyken 1 Hz kare.
+    std::thread::spawn(|| {
+        if let Err(e) = net::run() {
+            log_line(&format!("ajan durdu: {e}"));
+        }
+    });
+
+    ui::run()
+}
+
+/// `%APPDATA%\SystemDashboard\agent.log` — 512 KB'ı aşarsa sıfırlanır.
 fn open_log_file() {
     let dir = config::dir();
     let _ = std::fs::create_dir_all(&dir);
@@ -109,7 +142,7 @@ fn open_log_file() {
 
 static LOG: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
 
-/// Tek log yolu: konsol varsa stderr, yoksa dosya. `net.rs` de bunu kullanir.
+/// Tek log yolu: konsol varsa stderr, yoksa dosya. `net.rs` de bunu kullanır.
 pub fn log_line(msg: &str) {
     if let Some(file) = LOG.get() {
         if let Ok(mut f) = file.lock() {
@@ -122,16 +155,19 @@ pub fn log_line(msg: &str) {
 }
 
 fn print_help() {
-    println!("SysDash ajani");
-    println!("  --code          6 haneli kodu yazar");
-    println!("  --once          tek kare JSON basar");
-    println!("  --set-password  sifre belirler (DPAPI ile saklanir)");
-    println!("  --install       oturum acilisinda baslat");
-    println!("  --uninstall     otomatik baslatmayi kaldir");
-    println!("  (bayraksiz)     roleye baglan, 1 Hz kare gonder");
+    println!("System Dashboard agent");
+    println!("  --code          print the 6-digit connection code");
+    println!("  --once          print one frame as JSON");
+    println!("  --set-password  set the password (stored with DPAPI)");
+    println!("  (no flag)       open the window");
 }
 
 fn cmd_code() -> Result<(), String> {
+    // Kod donanım parmak izinden (WMI: ProcessorId, disk seri no, BIOS UUID)
+    // türetilir; COM başlatılmadan bu sorgular boş döner ve **başka** bir kod
+    // çıkar (ölçüldü: 822206 vs ajanın 930609). Ajan ile aynı kodu üretmek için
+    // önce COM'i başlat.
+    wmi::init();
     println!("{}", code::code());
     Ok(())
 }
@@ -145,24 +181,25 @@ fn cmd_once() -> Result<(), String> {
 }
 
 fn cmd_set_password() -> Result<(), String> {
+    wmi::init();
     let code = code::code();
-    let pw = read_password("SysDash sifresi: ")?;
+    let pw = read_password("System Dashboard password: ")?;
     if pw.is_empty() {
-        return Err("bos sifre kabul edilmiyor".to_string());
+        return Err("empty password is not accepted".to_string());
     }
-    let again = read_password("Tekrar: ")?;
+    let again = read_password("Repeat: ")?;
     if pw != again {
-        return Err("sifreler eslesmiyor".to_string());
+        return Err("passwords do not match".to_string());
     }
 
     config::store_password(&pw, &code)?;
-    println!("sifre kaydedildi (DPAPI, kullanici kapsami)");
-    println!("kod: {code}");
-    println!("dosya: {}", config::path().display());
+    println!("password saved (DPAPI, user scope)");
+    println!("code: {code}");
+    println!("file: {}", config::path().display());
     Ok(())
 }
 
-/// Konsoldan gizli giris. Konsol yoksa (boru hatti) satir okur.
+/// Konsoldan gizli giriş. Konsol yoksa (boru hattı) satır okur.
 fn read_password(prompt: &str) -> Result<String, String> {
     print!("{prompt}");
     let _ = io::stdout().flush();
@@ -206,65 +243,4 @@ fn read_line_plain() -> Result<String, String> {
         .read_line(&mut s)
         .map_err(|e| format!("stdin: {e}"))?;
     Ok(s.trim_end_matches(['\r', '\n']).to_string())
-}
-
-fn cmd_install() -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
-    let cmd = format!("\"{}\"", exe.display());
-
-    unsafe {
-        let mut key = HKEY::default();
-        let rc = RegCreateKeyExW(
-            HKEY_CURRENT_USER,
-            RUN_KEY,
-            None,
-            PCWSTR::null(),
-            REG_OPTION_NON_VOLATILE,
-            KEY_SET_VALUE,
-            None,
-            &mut key,
-            None,
-        );
-        if rc != ERROR_SUCCESS {
-            return Err(format!("RegCreateKeyExW: {}", rc.0));
-        }
-
-        let mut data: Vec<u8> = Vec::with_capacity((cmd.len() + 1) * 2);
-        for unit in cmd.encode_utf16().chain(std::iter::once(0u16)) {
-            data.extend_from_slice(&unit.to_le_bytes());
-        }
-
-        let rc = RegSetValueExW(key, RUN_VALUE, None, REG_SZ, Some(&data));
-        let _ = RegCloseKey(key);
-        if rc != ERROR_SUCCESS {
-            return Err(format!("RegSetValueExW: {}", rc.0));
-        }
-    }
-
-    println!("kuruldu: HKCU\\...\\Run\\SysDashAgent = {cmd}");
-    Ok(())
-}
-
-fn cmd_uninstall() -> Result<(), String> {
-    unsafe {
-        let mut key = HKEY::default();
-        let rc = RegOpenKeyExW(HKEY_CURRENT_USER, RUN_KEY, None, KEY_SET_VALUE, &mut key);
-        if rc != ERROR_SUCCESS {
-            return Err(format!("RegOpenKeyExW: {}", rc.0));
-        }
-
-        let rc = RegDeleteValueW(key, RUN_VALUE);
-        let _ = RegCloseKey(key);
-
-        if rc == ERROR_FILE_NOT_FOUND {
-            println!("zaten kurulu degil");
-            return Ok(());
-        }
-        if rc != ERROR_SUCCESS {
-            return Err(format!("RegDeleteValueW: {}", rc.0));
-        }
-    }
-
-    println!("kaldirildi: HKCU\\...\\Run\\SysDashAgent");
-    Ok(())
 }

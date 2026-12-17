@@ -1,53 +1,32 @@
-## Visual Studio
+## Rust
+agent/target/
+
+## Eski .NET publish cikti klasoru (yerel kalinti)
+publish/
+
+## Cloudflare Worker
+relay/.wrangler/
+relay/node_modules/
+relay/tmp/
+relay/dist/
+
+## Kanban kart govdeleri (yerel)
+.kanban/
+
+## Editor / OS
 .vs/
+.idea/
+.vscode/
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
-
-## Build folders
-bin/
-obj/
-# Installer tanimi (SysDash.iss) kaynak kodudur, sadece cikti ignore edilir
-Installer/Output/
-
-## NuGet
-*.nupkg
-packages/
-project.lock.json
-project.fragment.lock.json
-
-## Rider
-.idea/
-
-## OS files
 Thumbs.db
 .DS_Store
-
-## Visual Studio Code
-.vscode/
-
-## Publish output
-publish/
 
 ## Secrets and local config
 appsettings.*.json
 *.local
 
-## Render/test araci cikisi
-tools/**/bin/
-tools/**/obj/
-
-## Kanban kart govdeleri (yerel)
-.kanban/
-
-## Wrangler yerel durumu
-relay/.wrangler/
-relay/node_modules/
-relay/tmp/
-
 ## Setup fotografi adaylari (arastirma ciktisi, kaynak URL listesi docs/setup-candidates-sources.md)
 docs/setup-candidates/
-
-## Rust ajan derleme ciktilari
-agent/target/

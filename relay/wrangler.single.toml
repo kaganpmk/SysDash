@@ -1,0 +1,13 @@
+# Tek dosya paketi için yerel test yapılandırması (deploy edilmez).
+# Panelden yayınlarken bu dosya kullanılmaz; yalnız `wrangler dev` ile doğrulama için.
+name = "sysdash-remote-single"
+main = "dist/sysdash-worker.js"
+compatibility_date = "2025-11-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

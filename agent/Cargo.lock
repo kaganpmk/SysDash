@@ -609,20 +609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sysdash-agent"
-version = "0.1.0"
-dependencies = [
- "nvml-wrapper",
- "rand",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tungstenite",
- "windows 0.101.0",
-]
-
-[[package]]
 name = "sysinfo"
 version = "0.33.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -633,6 +619,20 @@ dependencies = [
  "memchr",
  "ntapi",
  "windows 0.57.0",
+]
+
+[[package]]
+name = "system-dashboard"
+version = "1.0.0"
+dependencies = [
+ "nvml-wrapper",
+ "rand",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tungstenite",
+ "windows 0.101.0",
 ]
 
 [[package]]

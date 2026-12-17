@@ -19,7 +19,8 @@
 //! - PDH ornek adi `pid_1234_luid_0x<High>_0x<Low>_phys_0_eng_0_engtype_3D` bicimindedir;
 //!   ayni LUID'in **tum motorlari toplanir**, sonuc 100'e kirpilir.
 //! - Okunamayan deger `None` (JSON'da `null`) — uydurma 0 yazilmaz.
-//! - Birden cok adaptor: en yuksek yuke sahip olan `gpu` alanina, hepsi `gpu.all[]`'a.
+//! - Birden cok adaptor: **ayrik GPU** (nvidia/amd) `gpu` alanina, hepsi `gpu.all[]`'a.
+//!   Ayrik GPU yoksa entegre (intel) gosterilir. Yuk siralamasi yalniz ayni sinif icinde.
 //! - `SYSDASH_TRACE=1` her okumada PDH ornek adlarini ve adaptor LUID'lerini stderr'e yazar.
 
 use std::collections::HashMap;
@@ -128,12 +129,14 @@ impl GpuSensor {
             });
         }
 
-        // En yuksek yuk; esitlikte ayrik GPU (nvidia/amd) entegre olandan once gelir.
+        // ONCE ayrik GPU (nvidia/amd), sonra yuk. Eskiden yuk once geliyordu ve
+        // entegre Intel bazi saniyelerde daha yuklu gorununce kart saniyede bir
+        // NVIDIA <-> Intel arasinda zipliyordu. Kullanici harici GPU'yu gormek istiyor.
         let mut best = 0usize;
         for i in 1..all.len() {
             let (pi, ri) = (all[i].pct, vendor_rank(&all[i].vendor));
             let (pb, rb) = (all[best].pct, vendor_rank(&all[best].vendor));
-            if pi > pb || (pi == pb && ri > rb) {
+            if ri > rb || (ri == rb && pi > pb) {
                 best = i;
             }
         }

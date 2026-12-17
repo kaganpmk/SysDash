@@ -1,28 +1,32 @@
 # SysDash Remote — Cloudflare Worker + Durable Object
-# Deploy: npx wrangler deploy  (Alper kendi hesabından)
+# Deploy: npx wrangler deploy
 
 name = "sysdash-remote"
 main = "src/worker.js"
 compatibility_date = "2025-11-01"
 
-# Viewer sayfası ve manifest statik dosya olarak servis edilir.
-# run_worker_first: "/" isteği de worker'dan geçsin (worker env.ASSETS.fetch ile index.html döner).
+# workers.dev adresi de acik olsun: custom domain baglanana kadar test icin,
+# ayrica yedek erisim yolu.
+workers_dev = true
+
+# Viewer sayfasi ve manifest statik dosya olarak servis edilir.
+# run_worker_first: "/" istegi de worker'dan gecsin (worker env.ASSETS.fetch ile index.html doner).
 [assets]
 directory = "./public"
 binding = "ASSETS"
 run_worker_first = true
 
-# Oda başına bir Durable Object; oda adı = 6 haneli kod.
+# Oda basina bir Durable Object; oda adi = 6 haneli kod.
 [[durable_objects.bindings]]
 name = "ROOMS"
 class_name = "Room"
 
-# Durum yalnız bellekte; storage kullanılmıyor. SQLite tabanlı sınıf free planla uyumlu.
+# Durum yalniz bellekte; storage kullanilmiyor. SQLite tabanli sinif free planla uyumlu.
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Room"]
 
-# Özel alan adı (zone: alperpamuk.me, aynı Cloudflare hesabında olmalı).
+# Ozel alan adi (zone: alperpamuk.me, ayni Cloudflare hesabinda olmali).
 [[routes]]
 pattern = "sysdash.alperpamuk.me"
 custom_domain = true

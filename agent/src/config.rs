@@ -1,7 +1,9 @@
-//! `%APPDATA%\SysDash\agent.json` — kod + DPAPI ile korunmus sifre anahtari.
+//! `%APPDATA%\SystemDashboard\config.json` — kod + DPAPI ile korunmus sifre anahtari.
 //!
 //! Sifre hicbir zaman duz metin olarak diske yazilmaz: PBKDF2-SHA256 ile turetilen
 //! 32 baytlik anahtar CryptProtectData (DPAPI, kullanici kapsami) ile sifrelenir.
+//! Yalnizca sifrenin **uzunlugu** (`password_len`) saklanir; arayuz kayittan sonra
+//! alanda o kadar nokta gosterebilsin diye (sifrenin kendisi degil).
 
 use std::fs;
 use std::path::PathBuf;
@@ -25,6 +27,13 @@ pub struct Config {
     /// Unix saniye
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password_set_at: Option<u64>,
+    /// Sifrenin karakter sayisi (sifre degil; arayuzde nokta sayisi icin).
+    #[serde(
+        default,
+        rename = "passwordLen",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub password_len: Option<usize>,
     /// Röle ucu (ortam `SYSDASH_RELAY_URL` > bu alan > varsayılan).
     #[serde(
         default,
@@ -38,11 +47,11 @@ pub fn dir() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
-    base.join("SysDash")
+    base.join("SystemDashboard")
 }
 
 pub fn path() -> PathBuf {
-    dir().join("agent.json")
+    dir().join("config.json")
 }
 
 pub fn load() -> Config {
@@ -173,7 +182,14 @@ pub fn store_password(password: &str, code: &str) -> Result<(), String> {
     cfg.code = Some(code.to_string());
     cfg.password_blob = Some(b64_encode(&blob));
     cfg.password_set_at = Some(now_unix());
+    cfg.password_len = Some(password.chars().count());
     save(&cfg)
+}
+
+/// Kayitli sifrenin karakter sayisi (arayuzde nokta sayisi icin).
+#[allow(dead_code)] // arayuz sifreyi alanda tuttugu icin su an cagrilmiyor
+pub fn password_len() -> Option<usize> {
+    load().password_len
 }
 
 /// Config'teki anahtari cozer (yoksa `None`).

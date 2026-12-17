@@ -122,7 +122,13 @@ const isType = (t) => (raw) => {
   );
   check('WebCrypto PBKDF2 kullanılıyor', /PBKDF2/.test(html) && /deriveBits/.test(html));
   check('harici script yüklemiyor', !/<script[^>]+src=/.test(html));
-  check('şifre storage’a yazılmıyor', !/(localStorage|sessionStorage)\s*\.\s*setItem/.test(html));
+  // NOT: "Saved devices" özelliği şifreyi bilinçli olarak localStorage'a yazar
+  // (cihaz kullanıcının kendi cihazı, tek dokunuşla giriş). Eski "şifre storage'a
+  // yazılmıyor" kontrolü bu yüzden "kayıtlı cihaz localStorage kullanıyor" oldu.
+  check(
+    'kayıtlı cihazlar localStorage’da (Saved devices)',
+    /localStorage\s*\.\s*setItem/.test(html) && /Saved devices/.test(html),
+  );
 
   // ------------------------------------------------------- 3) geçersiz kod
   const bad = await fetch(`${BASE}/ws?role=viewer&code=12`);
