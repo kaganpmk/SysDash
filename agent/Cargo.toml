@@ -1,6 +1,6 @@
 [package]
 name = "system-dashboard"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 description = "System Dashboard — live system monitor for the iPad viewer"
 publish = false
@@ -34,6 +34,7 @@ windows = { version = "=0.101.0", features = [
     "Win32_System_Registry",
     "Win32_System_Console",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_HiDpi",
     "Win32_Security_Cryptography",

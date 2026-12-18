@@ -1187,6 +1187,12 @@
     try { localStorage.setItem(FS_HINT_KEY, '1'); } catch (e) { /* yok say */ }
   }
 
+  // iOS Safari'de API yok → "Add to Home Screen" ipucu. Diğer tarayıcılarda
+  // (API var ama reddetti) sessiz kal: masaüstünde ipucu anlamsız olur.
+  function fsFallback() {
+    if (isIos()) showFsHint(true);
+  }
+
   function toggleFullscreen() {
     var d = document;
     if (fsElement()) {
@@ -1196,11 +1202,11 @@
     }
     var root = d.documentElement;
     var req = root.requestFullscreen || root.webkitRequestFullscreen;
-    if (!req) { showFsHint(true); return; }   // iOS Safari: API yok
+    if (!req) { fsFallback(); return; }   // iOS Safari: API yok
     try {
       var p = req.call(root);
-      if (p && typeof p.catch === 'function') p.catch(function () { showFsHint(true); });
-    } catch (e) { showFsHint(true); }
+      if (p && typeof p.catch === 'function') p.catch(fsFallback);
+    } catch (e) { fsFallback(); }
   }
 
   // ------------------------------------------------------ kayıtlı cihaz

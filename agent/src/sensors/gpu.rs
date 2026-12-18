@@ -21,6 +21,8 @@
 //! - Okunamayan deger `None` (JSON'da `null`) — uydurma 0 yazilmaz.
 //! - Birden cok adaptor: **ayrik GPU** (nvidia/amd) `gpu` alanina, hepsi `gpu.all[]`'a.
 //!   Ayrik GPU yoksa entegre (intel) gosterilir. Yuk siralamasi yalniz ayni sinif icinde.
+//! - DXGI ayni fiziksel adaptoru iki kez dondurebilir (farkli LUID, ayni cihaz kimligi);
+//!   PDH'de sayaci olmayan kopya `gpu.all[]`'a **girmez** (bkz. `is_phantom`).
 //! - `SYSDASH_TRACE=1` her okumada PDH ornek adlarini ve adaptor LUID'lerini stderr'e yazar.
 
 use std::collections::HashMap;
@@ -48,6 +50,10 @@ struct Adapter {
     vendor: &'static str,
     /// `(HighPart, LowPart)` — PDH ornek adiyla eslesmek icin.
     luid: (u32, u32),
+    /// `(VendorId, DeviceId, SubSysId, Revision)` — DXGI ayni fiziksel adaptoru
+    /// farkli LUID'lerle iki kez dondurebiliyor; cihaz kimligi bu kopyalari
+    /// tanimak icin tutulur (bkz. `is_phantom`).
+    device: (u32, u32, u32, u32),
     /// DXGI `CurrentUsage` (yalniz bu surec) — PDH sayaci yoksa yedek.
     vram_used: Option<f64>,
     vram_total: Option<f64>,
@@ -58,7 +64,11 @@ pub struct GpuSensor {
     mem: Option<PdhQuery>,
     adl: Option<adl::Adl>,
     adapters: Vec<Adapter>,
-    /// NVML yalnizca sicaklik okunurken yuklenir (bkz. `read`).
+    /// NVML **tembel** yuklenir: ilk kare isteginde (yani `Connect` sonrasi) bir kez
+    /// yuklenir ve surec boyunca kalir. Boylece bos duran uygulama 21 MB'lik
+    /// nvml.dll'i tasimaz; bagliyken de kare basina init/shutdown (~12 ms) odenmez.
+    /// `None` = henuz denenmedi, `Some(None)` = NVIDIA yok / init basarisiz.
+    nvml: Option<Option<Nvml>>,
     has_nvidia: bool,
 }
 
@@ -76,6 +86,7 @@ impl GpuSensor {
             mem: PdhQuery::open(w!("\\GPU Adapter Memory(*)\\Dedicated Usage")),
             adl,
             adapters,
+            nvml: None,
             has_nvidia,
         }
     }
@@ -97,15 +108,28 @@ impl GpuSensor {
         let mem = self.mem.as_ref().and_then(|q| q.sample()).unwrap_or_default();
         let trace = std::env::var_os("SYSDASH_TRACE").is_some();
 
-        // NVML yalnizca bu karede yuklenir: init+oku+shutdown ~12 ms, ~21 MB bellek geri verilir.
-        let nvml = if self.has_nvidia { Nvml::init().ok() } else { None };
-        let nvidia_count = self.adapters.iter().filter(|a| a.vendor == "nvidia").count();
+        // NVML tembel: ilk karede bir kez yuklenir, sonra kalir.
+        if self.nvml.is_none() {
+            let has = self.has_nvidia;
+            self.nvml = Some(if has { Nvml::init().ok() } else { None });
+        }
+        let nvml = self.nvml.as_ref().and_then(|o| o.as_ref());
 
-        let mut all: Vec<GpuAll> = Vec::with_capacity(self.adapters.len());
-        for a in &self.adapters {
+        // DXGI hayalet kopyalarini at (bkz. `is_phantom`).
+        let keep: Vec<usize> = (0..self.adapters.len())
+            .filter(|&i| !is_phantom(&self.adapters, i, &loads))
+            .collect();
+        let nvidia_count = keep
+            .iter()
+            .filter(|&&i| self.adapters[i].vendor == "nvidia")
+            .count();
+
+        let mut all: Vec<GpuAll> = Vec::with_capacity(keep.len());
+        for &i in &keep {
+            let a = &self.adapters[i];
             let pct = loads.get(&a.luid).copied().unwrap_or(0.0).clamp(0.0, 100.0);
             let temp = match a.vendor {
-                "nvidia" => nvml_temp(nvml.as_ref(), &a.name, nvidia_count),
+                "nvidia" => nvml_temp(nvml, &a.name, nvidia_count),
                 "amd" => self.adl.as_ref().and_then(|d| d.temperature()),
                 _ => None,
             };
@@ -132,6 +156,9 @@ impl GpuSensor {
         // ONCE ayrik GPU (nvidia/amd), sonra yuk. Eskiden yuk once geliyordu ve
         // entegre Intel bazi saniyelerde daha yuklu gorununce kart saniyede bir
         // NVIDIA <-> Intel arasinda zipliyordu. Kullanici harici GPU'yu gormek istiyor.
+        if all.is_empty() {
+            return None;
+        }
         let mut best = 0usize;
         for i in 1..all.len() {
             let (pi, ri) = (all[i].pct, vendor_rank(&all[i].vendor));
@@ -238,16 +265,41 @@ fn enumerate_adapters() -> Vec<Adapter> {
                 continue;
             }
             let (vram_used, vram_total) = vram_of(&adapter, desc.DedicatedVideoMemory);
+            let luid = (desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart);
+            // Ayni LUID iki kez gelirse ikincisi kesin kopyadir.
+            if out.iter().any(|a: &Adapter| a.luid == luid) {
+                continue;
+            }
             out.push(Adapter {
                 name,
                 vendor: vendor_of(desc.VendorId),
-                luid: (desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart),
+                luid,
+                device: (desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision),
                 vram_used,
                 vram_total,
             });
         }
     }
     out
+}
+
+/// DXGI ayni fiziksel adaptoru **farkli LUID'lerle** iki kez dondurebiliyor
+/// (olculdu: `Intel(R) UHD Graphics`, VendorId/DeviceId/SubSysId/Revision ve
+/// DedicatedVideoMemory ayni, LUID 0x115D1 vs 0x1DED6). Ikinci kopyanin PDH'de
+/// hic motor sayaci yok: karede `pct: 0` + `vram: 0` olarak gorunuyor, kareyi
+/// ~103 B buyutuyor ve viewer'da yanlis "3 GPU" yaziyordu.
+///
+/// Kural: cihaz kimligi ayni olan baska bir adaptor PDH'de sayacliyken bu
+/// adaptorun hic sayaci yoksa hayalet kopyadir. Iki **gercek** kart (SLI/CrossFire,
+/// ayni model) ikisi de sayacli oldugu icin korunur; PDH hic okunamadiysa
+/// (`loads` bos) hicbir sey atilmaz.
+fn is_phantom(adapters: &[Adapter], i: usize, loads: &HashMap<(u32, u32), f64>) -> bool {
+    if loads.is_empty() || loads.contains_key(&adapters[i].luid) {
+        return false;
+    }
+    adapters.iter().enumerate().any(|(j, b)| {
+        j != i && b.device == adapters[i].device && loads.contains_key(&b.luid)
+    })
 }
 
 /// DXGI LOCAL segment: `CurrentUsage` / `Budget` (bayt -> GB). Okunamazsa `(None, None)`.
@@ -544,6 +596,68 @@ mod tests {
         assert_eq!(vendor_of(0x1002), "amd");
         assert_eq!(vendor_of(0x8086), "intel");
         assert_eq!(vendor_of(0x1414), "other");
+    }
+
+    /// Bu makinede DXGI ayni Intel adaptorunu iki kez donduruyordu; LUID'ler
+    /// farkli oldugu icin tekillestirme cihaz kimligi + PDH sayaci ile yapilir.
+    #[test]
+    fn phantom_duplicate_is_dropped() {
+        let mk = |luid: u32| Adapter {
+            name: "Intel(R) UHD Graphics".to_string(),
+            vendor: "intel",
+            luid: (0, luid),
+            device: (0x8086, 0x4688, 0x1350_1558, 12),
+            vram_used: None,
+            vram_total: None,
+        };
+        let adapters = vec![mk(0x115D1), mk(0x1DED6)];
+        let mut loads = HashMap::new();
+        loads.insert((0, 0x115D1), 3.0);
+        assert!(!is_phantom(&adapters, 0, &loads), "sayacli adaptor korunmali");
+        assert!(is_phantom(&adapters, 1, &loads), "sayacsiz kopya atilmali");
+
+        // Iki gercek kart (ayni model, SLI): ikisi de sayacli -> ikisi de kalir.
+        loads.insert((0, 0x1DED6), 1.0);
+        assert!(!is_phantom(&adapters, 1, &loads));
+
+        // PDH okunamadi: hicbir sey atilmaz.
+        assert!(!is_phantom(&adapters, 1, &HashMap::new()));
+
+        // Farkli cihaz kimligi (NVIDIA): kopya degil.
+        let nvidia = Adapter {
+            name: "NVIDIA GeForce RTX 5060 Laptop GPU".to_string(),
+            vendor: "nvidia",
+            luid: (0, 0x12568),
+            device: (0x10DE, 0x2D19, 0x1360_1558, 161),
+            vram_used: None,
+            vram_total: None,
+        };
+        let mixed = vec![mk(0x115D1), nvidia];
+        let mut loads = HashMap::new();
+        loads.insert((0, 0x115D1), 3.0);
+        assert!(!is_phantom(&mixed, 1, &loads));
+    }
+
+    /// Gercek makinede `enumerate_adapters` ayni LUID'i iki kez dondurmemeli.
+    #[test]
+    fn adapters_have_unique_luid() {
+        let adapters = enumerate_adapters();
+        for a in &adapters {
+            eprintln!(
+                "adapter name={:?} vendor={} luid=0x{:08X}:0x{:08X}",
+                a.name, a.vendor, a.luid.0, a.luid.1
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for a in &adapters {
+            assert!(
+                seen.insert(a.luid),
+                "ayni LUID iki kez: {:?} 0x{:08X}:0x{:08X}",
+                a.name,
+                a.luid.0,
+                a.luid.1
+            );
+        }
     }
 
     #[test]

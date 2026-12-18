@@ -7,14 +7,15 @@
 //!   röle {"type":"auth_proof",…}   → HMAC doğrula → {"type":"auth_result","ok":true|false}
 //!   ok:true olana kadar TEK KARE YOK; sonra saniyede bir kare
 //!   röle {"type":"viewer_joined"}  → viewer sayısı +1 → durum `Connected`
-//!   röle {"type":"viewer_left"}    → viewer sayısı −1 → 5 dk sayacı başlar
+//!   röle {"type":"viewer_left"}    → viewer sayısı −1 → 2 dk sayacı başlar;
+//!                                    son viewer gittiyse kare akışı DURUR
 //! ```
 //!
 //! **Bağlı değilken hiçbir ağ trafiği yoktur**: `Connect` basılmadan WS açılmaz,
 //! ping atılmaz (ping yalnız kare üretilirken, yani bağlıyken çalışır).
 //!
-//! **5 dakika kuralı:** bağlandıktan sonra 5 dk içinde viewer gelmezse ya da son
-//! viewer ayrıldıktan sonra 5 dk boyunca kimse gelmezse bağlantı otomatik kopar
+//! **2 dakika kuralı:** bağlandıktan sonra 2 dk içinde viewer gelmezse ya da son
+//! viewer ayrıldıktan sonra 2 dk boyunca kimse gelmezse bağlantı otomatik kopar
 //! (`Not connected`).
 //!
 //! Bağlantı koparsa 1, 2, 4, 8, 15, 15… sn üstel geri çekilme; kod değişmez.
@@ -40,6 +41,21 @@ use crate::ui;
 /// Varsayılan röle ucu (PROTOCOL §1).
 pub const DEFAULT_RELAY_URL: &str = "wss://sysdash.alperpamuk.me/ws";
 
+/// Yedek röle uçları. Özel alan adı (DNS/SSL) çöktüğünde uygulama bağlanamıyordu;
+/// varsayılan uç kullanılıyorsa sırayla yedekler denenir. Kullanıcı kendi ucunu
+/// (`SYSDASH_RELAY_URL` / config) verdiyse yedek denenmez.
+const FALLBACK_RELAY_URLS: &[&str] = &["wss://sysdash-remote.taharamazan9.workers.dev/ws"];
+
+/// Denenecek uç listesi: birincil + (varsayılandaysa) yedekler.
+fn relay_candidates() -> Vec<String> {
+    let primary = relay_url();
+    let mut v = vec![primary.clone()];
+    if primary == DEFAULT_RELAY_URL {
+        v.extend(FALLBACK_RELAY_URLS.iter().map(|s| s.to_string()));
+    }
+    v
+}
+
 /// Üstel geri çekilme basamakları (sn): 1, 2, 4, 8, 15, 15…
 const BACKOFF_SECS: [u64; 5] = [1, 2, 4, 8, 15];
 
@@ -52,8 +68,8 @@ const NONCE_TTL: Duration = Duration::from_secs(60);
 /// Kare aralığı (PROTOCOL §3: saniyede bir).
 const FRAME_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Viewer yokken bağlantının açık kalma süresi (kart: 5 dakika).
-const IDLE_LIMIT: Duration = Duration::from_secs(300);
+/// Viewer yokken bağlantının açık kalma süresi (kart: 2 dakika).
+const IDLE_LIMIT: Duration = Duration::from_secs(120);
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -64,12 +80,12 @@ fn now_ms() -> u64 {
     START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
-/// 5 dk sayacını sıfırlar: bağlantı kuruldu, viewer katıldı/ayrıldı.
+/// 2 dk sayacını sıfırlar: bağlantı kuruldu, viewer katıldı/ayrıldı.
 fn touch_viewer() {
     LAST_VIEWER_MS.store(now_ms(), Ordering::Relaxed);
 }
 
-/// Viewer yokken 5 dk doldu mu?
+/// Viewer yokken 2 dk doldu mu?
 fn idle_expired() -> bool {
     now_ms().saturating_sub(LAST_VIEWER_MS.load(Ordering::Relaxed))
         >= IDLE_LIMIT.as_millis() as u64
@@ -143,13 +159,14 @@ pub fn run() -> Result<(), String> {
     sensors.warm_up(Duration::from_millis(400));
 
     let mut attempt = 0usize;
+    let mut url_idx = 0usize;
     let mut was_requested = false;
     // Sayac surec basinda sifirlanir: `Connect`'ten once gecen sure sayilmaz.
     touch_viewer();
     loop {
         let requested = ui::connect_requested();
-        // Yeni `Connect` istegi: 5 dk sayaci bu andan baslar. Aksi halde uygulama
-        // 5 dk bos bekledikten sonra basilan `Connect` aninda kopardi.
+        // Yeni `Connect` istegi: 2 dk sayaci bu andan baslar. Aksi halde uygulama
+        // 2 dk bos bekledikten sonra basilan `Connect` aninda kopardi.
         if requested && !was_requested {
             touch_viewer();
         }
@@ -163,9 +180,9 @@ pub fn run() -> Result<(), String> {
             continue;
         }
 
-        // 5 dk kuralı (bağlantı denemeleri arasında da işler).
+        // 2 dk kuralı (bağlantı denemeleri arasında da işler).
         if ui::viewers() == 0 && idle_expired() {
-            log("5 dk boyunca viewer gelmedi, bağlantı kesiliyor");
+            log("2 dk boyunca viewer gelmedi, bağlantı kesiliyor");
             ui::disconnect();
             continue;
         }
@@ -181,7 +198,9 @@ pub fn run() -> Result<(), String> {
             }
         };
 
-        let url = endpoint(&relay_url(), &code);
+        let candidates = relay_candidates();
+        let base = &candidates[url_idx % candidates.len()];
+        let url = endpoint(base, &code);
         log(&format!("kod {code} · röle {url}"));
         ui::set_status(ui::Status::Connecting);
 
@@ -190,7 +209,13 @@ pub fn run() -> Result<(), String> {
             // bekleme yine 1 sn olur (1, 2, 4, …).
             Ok(true) => attempt = 0,
             Ok(false) => {}
-            Err(e) => log(&format!("bağlantı hatası: {e}")),
+            Err(e) => {
+                log(&format!("bağlantı hatası: {e}"));
+                // Sonraki turda bir sonraki uç denenir (özel alan adı çökerse yedek).
+                if candidates.len() > 1 {
+                    url_idx = url_idx.wrapping_add(1);
+                }
+            }
         }
 
         // Oturum bitti: viewer sayacı sıfırlanır (durum satırına dokunmadan).
@@ -201,7 +226,7 @@ pub fn run() -> Result<(), String> {
             continue;
         }
         if idle_expired() {
-            log("5 dk boyunca viewer gelmedi, bağlantı kesiliyor");
+            log("2 dk boyunca viewer gelmedi, bağlantı kesiliyor");
             ui::disconnect();
             continue;
         }
@@ -230,7 +255,7 @@ fn session(
     log("bağlandı, kimlik doğrulaması bekleniyor");
     // Röleye bağlıyız ama henüz viewer yok: `Waiting for device…`.
     ui::set_status(ui::Status::Waiting);
-    // 5 dk sayacı bağlantı anından başlar.
+    // 2 dk sayacı bağlantı anından başlar.
     touch_viewer();
 
     let mut nonces: Vec<(String, Instant)> = Vec::new();
@@ -244,24 +269,37 @@ fn session(
             log("bağlantı kontrolü değişti, oturum kesiliyor");
             return Ok(ever_authed);
         }
-        // 5 dk kuralı: viewer yoksa ve süre dolduysa kopar.
+        // 2 dk kuralı: viewer yoksa ve süre dolduysa kopar.
         if ui::viewers() == 0 && idle_expired() {
-            log("5 dk boyunca viewer gelmedi, oturum kesiliyor");
+            log("2 dk boyunca viewer gelmedi, oturum kesiliyor");
             ui::disconnect();
             return Ok(ever_authed);
         }
 
         match ws.read() {
             Ok(Message::Text(text)) => {
-                if let Some(ok) = handle_text(text.as_str(), &mut ws, key, &mut nonces)? {
-                    if ok {
+                match handle_text(text.as_str(), &mut ws, key, &mut nonces)? {
+                    Handled::Auth(true) => {
                         authed = true;
                         ever_authed = true;
                         next_frame = Instant::now();
                         log("viewer doğrulandı, kare akışı başlıyor");
-                    } else {
+                    }
+                    Handled::Auth(false) => {
                         log("kimlik doğrulanamadı, kare gönderilmiyor");
                     }
+                    // Son viewer gitti: kare üretimi/gönderimi durur. Röle zaten
+                    // doğrulanmış viewer olmadığı için kareleri düşürüyordu; ajan
+                    // boşuna CPU harcayıp upload ediyordu (ölçüldü: %2,3 CPU).
+                    // Yeni viewer gelince `auth_need → auth_proof → auth_result`
+                    // akışı `authed`'i yeniden `true` yapar, ek iş yok.
+                    Handled::LastViewerLeft => {
+                        if authed {
+                            authed = false;
+                            log("son viewer ayrıldı, kare akışı durdu");
+                        }
+                    }
+                    Handled::Nothing => {}
                 }
             }
             Ok(Message::Close(frame)) => {
@@ -291,18 +329,29 @@ fn session(
     }
 }
 
+/// `handle_text` sonucu: oturum döngüsünün tepki vermesi gereken olay.
+enum Handled {
+    /// İşlendi; oturum durumu değişmedi.
+    Nothing,
+    /// `auth_proof` işlendi: `true` = kimlik doğrulandı.
+    Auth(bool),
+    /// Son viewer ayrıldı: kare akışı durdurulmalı.
+    LastViewerLeft,
+}
+
 /// Röleden gelen tek bir metin mesajını işler.
 ///
-/// Dönüş: `Some(ok)` yalnız `auth_proof` işlendiğinde (kimlik doğrulama kararı).
+/// Dönüş: `Handled::Auth(ok)` yalnız `auth_proof` işlendiğinde (kimlik doğrulama
+/// kararı); `Handled::LastViewerLeft` viewer sayısı sıfıra düştüğünde.
 fn handle_text(
     raw: &str,
     ws: &mut WebSocket<MaybeTlsStream<TcpStream>>,
     key: &[u8; 32],
     nonces: &mut Vec<(String, Instant)>,
-) -> Result<Option<bool>, String> {
+) -> Result<Handled, String> {
     let msg: Value = match serde_json::from_str(raw) {
         Ok(v) => v,
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Handled::Nothing),
     };
     let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
 
@@ -312,7 +361,7 @@ fn handle_text(
             nonces.push((nonce.clone(), Instant::now()));
             send_json(ws, json!({ "type": "auth_challenge", "nonce": nonce }))?;
             log(&format!("auth_need → challenge {nonce}"));
-            Ok(None)
+            Ok(Handled::Nothing)
         }
         "auth_proof" => {
             let proof = msg.get("proof").and_then(Value::as_str).unwrap_or("");
@@ -334,33 +383,39 @@ fn handle_text(
 
             send_json(ws, json!({ "type": "auth_result", "ok": ok }))?;
             log(&format!("auth_proof → auth_result ok={ok}"));
-            Ok(Some(ok))
+            Ok(Handled::Auth(ok))
         }
         "viewer_joined" => {
             // Durum satırı yalnız gerçek viewer varken `Connected` yazar.
             ui::add_viewer(1);
             touch_viewer();
             log(&format!("viewer katıldı (toplam {})", ui::viewers()));
-            Ok(None)
+            Ok(Handled::Nothing)
         }
         "viewer_left" => {
             ui::add_viewer(-1);
-            // Son viewer ayrıldı: 5 dk sayacı buradan başlar.
+            // Son viewer ayrıldı: 2 dk sayacı buradan başlar.
             touch_viewer();
-            log(&format!("viewer ayrıldı (toplam {})", ui::viewers()));
-            Ok(None)
+            let left = ui::viewers();
+            log(&format!("viewer ayrıldı (toplam {left})"));
+            // Sıfır viewer kaldıysa kare akışı durdurulur (bkz. `Handled`).
+            Ok(if left == 0 {
+                Handled::LastViewerLeft
+            } else {
+                Handled::Nothing
+            })
         }
         "auth_failed" => {
             log("röle: auth_failed");
-            Ok(None)
+            Ok(Handled::Nothing)
         }
         "waiting" => {
             log("röle: waiting");
-            Ok(None)
+            Ok(Handled::Nothing)
         }
         other => {
             log(&format!("bilinmeyen mesaj tipi: {other:?}"));
-            Ok(None)
+            Ok(Handled::Nothing)
         }
     }
 }
@@ -423,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_limit_is_five_minutes() {
-        assert_eq!(IDLE_LIMIT, Duration::from_secs(300));
+    fn idle_limit_is_two_minutes() {
+        assert_eq!(IDLE_LIMIT, Duration::from_secs(120));
     }
 }

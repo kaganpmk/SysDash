@@ -9,6 +9,8 @@ Turn an old phone or tablet into a live system dashboard for your PC.
 - CPU load + temperature, GPU load/temp/VRAM (NVIDIA, AMD, Intel), RAM, network up/down + ping,
   disks, uptime — updated once per second.
 - The PC app is a single 0.8 MB executable. The UI runs in any browser on your network or anywhere.
+- Closing the window while connected keeps the app running in the **system tray** (left-click the
+  tray icon to reopen it, right-click for **Open / Disconnect / Quit**).
 
 ## Install
 

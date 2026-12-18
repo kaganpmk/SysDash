@@ -1,7 +1,12 @@
 //! System Dashboard penceresi — Win32, harici UI kutuphanesi yok.
 //!
-//! **Pencere = uygulamanin tamami.** Acilista gorunur; `Close` veya X -> surec biter.
-//! Otomatik baglanma **yoktur**: role baglanti yalniz `Connect` dugmesiyle kurulur.
+//! **Pencere = uygulamanin tamami.** Acilista gorunur; otomatik baglanma **yoktur**:
+//! role baglanti yalniz `Connect` dugmesiyle kurulur.
+//!
+//! **Tepsi / arka plan:** bagliyken X (ve `Close`) pencereyi gizler; surec calismaya
+//! ve kare gondermeye devam eder, tepsi ikonu gorunur. Bagli degilken X sureci bitirir.
+//! Tepsi: sol tik -> pencereyi goster; sag tik -> `Open` / `Disconnect` / `Quit`.
+//! Ikon **yalniz pencere gizliyken** eklenir (gorunurken tepsi kalabaligi yok).
 //!
 //! Akis:
 //! ```text
@@ -24,8 +29,8 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, RECT,
-    SIZE, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
+    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, POINT,
+    RECT, SIZE, WAIT_EVENT, WAIT_FAILED, WAIT_OBJECT_0, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
@@ -54,25 +59,33 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
+use windows::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRectEx, AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetClientRect, GetDlgItem, GetSystemMetrics, GetWindowTextW,
-    IsIconic, IsWindowVisible, LoadCursorW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer,
-    ShowWindow, TranslateMessage, ASFW_ANY, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_PASSWORD,
-    HMENU, IDC_ARROW, MSG, PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN, SW_RESTORE, SW_SHOW,
-    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_QUIT, WM_SETFONT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-    WS_CAPTION, WS_CHILD, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
-    WINDOW_EX_STYLE, WINDOW_STYLE,
+    AdjustWindowRectEx, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetClientRect,
+    GetCursorPos, GetDlgItem, GetSystemMetrics, GetWindowTextW, IsIconic, IsWindowVisible,
+    LoadCursorW, LoadImageW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
+    TrackPopupMenu, TranslateMessage, ASFW_ANY, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_PASSWORD,
+    HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_SEPARATOR, MF_STRING, MSG,
+    PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_QUIT,
+    WM_RBUTTONUP, WM_SETFONT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
+    WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WINDOW_EX_STYLE,
+    WINDOW_STYLE,
 };
 
 use crate::code;
 use crate::config;
 use crate::net;
 
-/// Ikinci kopya: "pencereyi goster".
-pub const WM_SHOW_SETTINGS: u32 = WM_APP + 1;
+/// Ikinci kopya: "pencereyi goster" (`WM_APP + 2`; `WM_APP + 1` tepsiye ayrildi).
+pub const WM_SHOW_SETTINGS: u32 = WM_APP + 2;
+/// Tepsi ikonunun geri cagri mesaji (`Shell_NotifyIconW` -> `uCallbackMessage`).
+const WM_TRAYICON: u32 = WM_APP + 1;
 
 /// `WM_MOUSELEAVE` (UI::Controls'ta tanimli; fazladan feature acmamak icin burada).
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -91,6 +104,13 @@ const EVENT_NAME: PCWSTR = w!("Local\\SystemDashboard_ShowWindow_v1");
 
 const ID_EDIT: i32 = 101;
 const TIMER_ID: usize = 1;
+
+/// Tepsi ikonunun kimligi (`NOTIFYICONDATAW.uID`).
+const TRAY_UID: u32 = 1;
+/// Tepsi menusu komut kimlikleri (`TrackPopupMenu` + `TPM_RETURNCMD`).
+const ID_TRAY_OPEN: i32 = 1;
+const ID_TRAY_DISCONNECT: i32 = 2;
+const ID_TRAY_QUIT: i32 = 3;
 
 // --- Tezgah paleti ---------------------------------------------------------
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
@@ -167,7 +187,7 @@ pub fn request_connect() {
     set_status(Status::Connecting);
 }
 
-/// `Disconnect` (veya 5 dk kurali): istegi kapatir, durumu `Not connected` yapar.
+/// `Disconnect` (veya 2 dk kurali): istegi kapatir, durumu `Not connected` yapar.
 pub fn disconnect() {
     CONNECT_REQUESTED.store(false, Ordering::Relaxed);
     VIEWERS.store(0, Ordering::Relaxed);
@@ -198,6 +218,10 @@ static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 static EDIT_HWND: AtomicIsize = AtomicIsize::new(0);
 static MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
+/// Tepsi ikonu su an eklendi mi? (yalniz pencere gizliyken `true`)
+static TRAY_ADDED: AtomicBool = AtomicBool::new(false);
+/// Exe'ye gomulu ikon (`LoadImageW`, kaynak kimligi 1) — tepsi de bunu kullanir.
+static TRAY_ICON: AtomicIsize = AtomicIsize::new(0);
 static SCALE_BITS: AtomicU32 = AtomicU32::new(0);
 static HOVER: AtomicU8 = AtomicU8::new(0);
 static LAST_KEY: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -275,9 +299,10 @@ fn layout() -> Layout {
         card_code: r(18.0, 18.0, 402.0, 126.0),
         card_pass: r(18.0, 136.0, 402.0, 216.0),
         copy_btn: r(306.0, 46.0, 386.0, 76.0),
-        edit_frame: r(34.0, 164.0, 244.0, 192.0),
-        show_btn: r(252.0, 164.0, 296.0, 192.0),
-        save_btn: r(304.0, 164.0, 386.0, 192.0),
+        // Goz ikonu ayri dugme degil: sifre alaninin ICINDE, sag kenarda (standart).
+        edit_frame: r(34.0, 164.0, 300.0, 192.0),
+        show_btn: r(264.0, 164.0, 298.0, 192.0),
+        save_btn: r(308.0, 164.0, 386.0, 192.0),
         connect_btn: r(196.0, 244.0, 306.0, 272.0),
         close_btn: r(316.0, 244.0, 386.0, 272.0),
         scale: s,
@@ -363,11 +388,26 @@ pub fn run() -> Result<(), String> {
         let hinst = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
         let cursor = LoadCursorW(None, IDC_ARROW).map_err(|e| format!("LoadCursorW: {e}"))?;
 
+        // Pencere ikonu: exe'ye gomulu ikon (kaynak kimligi 1). Sinif ikonu olmadan
+        // baslik cubugunda ve Alt+Tab'da varsayilan bos ikon gorunuyordu.
+        let icon = LoadImageW(
+            Some(hinst.into()),
+            PCWSTR(1 as *const u16),
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE | LR_SHARED,
+        )
+        .ok();
+        // Tepsi ikonu da ayni gomulu ikonu kullanir (kaynak kimligi 1).
+        TRAY_ICON.store(icon.map(|h| h.0 as isize).unwrap_or(0), Ordering::Relaxed);
+
         let wc = WNDCLASSW {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wndproc),
             hInstance: hinst.into(),
             hCursor: cursor,
+            hIcon: icon.map(|h| HICON(h.0 as *mut c_void)).unwrap_or_default(),
             lpszClassName: CLASS_NAME,
             ..Default::default()
         };
@@ -469,6 +509,8 @@ unsafe fn dark_title_bar(hwnd: HWND) {
 }
 
 unsafe fn show(hwnd: HWND) {
+    // Pencere gorunurken tepsi ikonu olmaz (tepsi kalabaligi yapmama kurali).
+    tray_remove(hwnd);
     let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
     // Bir pencerenin **ilk** ShowWindow cagrisi `nCmdShow`'i yok sayar ve
     // STARTUPINFO'daki `wShowWindow`'u kullanir. Ajan gizli/minimize konsoldan
@@ -486,6 +528,103 @@ unsafe fn show(hwnd: HWND) {
         let _ = SetFocus(Some(edit));
     }
     let _ = InvalidateRect(Some(hwnd), None, false);
+}
+
+// --- tepsi ----------------------------------------------------------------
+/// Pencereyi gizler ve tepsi ikonunu ekler (bagliyken X / `Close`).
+unsafe fn hide_to_tray(hwnd: HWND) {
+    let _ = ShowWindow(hwnd, SW_HIDE);
+    tray_add(hwnd);
+    crate::log_line("tepsi: pencere gizlendi, surec arka planda calisiyor");
+}
+
+/// Tepsi ikonunu ekler. Yalniz pencere gizliyken cagrilir; ikinci kez eklenmez.
+unsafe fn tray_add(hwnd: HWND) {
+    if TRAY_ADDED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mut nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_UID,
+        uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+        uCallbackMessage: WM_TRAYICON,
+        hIcon: HICON(TRAY_ICON.load(Ordering::Relaxed) as *mut c_void),
+        ..Default::default()
+    };
+    let tip: Vec<u16> = "System Dashboard".encode_utf16().collect();
+    let cap = nid.szTip.len() - 1;
+    let n = tip.len().min(cap);
+    nid.szTip[..n].copy_from_slice(&tip[..n]);
+
+    let ok = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
+    crate::log_line(&format!("tepsi: Shell_NotifyIconW(NIM_ADD) -> {ok}"));
+    if !ok {
+        // Kabuk hazir degilse (oturum kapaniyor) ikon yok sayilir; pencere gizli kalir.
+        TRAY_ADDED.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Tepsi ikonunu siler (pencere gorunur oldu veya surec cikiyor).
+unsafe fn tray_remove(hwnd: HWND) {
+    if !TRAY_ADDED.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let nid = NOTIFYICONDATAW {
+        cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: hwnd,
+        uID: TRAY_UID,
+        ..Default::default()
+    };
+    let ok = Shell_NotifyIconW(NIM_DELETE, &nid).as_bool();
+    crate::log_line(&format!("tepsi: Shell_NotifyIconW(NIM_DELETE) -> {ok}"));
+}
+
+/// Sag tik menusu: `Open` / `Disconnect` / `Quit`.
+///
+/// `TrackPopupMenu` + `TPM_RETURNCMD`: secim dogrudan donus degerinde gelir, bu
+/// yuzden `WM_COMMAND` islenmez. Menu acilmadan once pencere on plana alinir ve
+/// menu kapandiktan sonra `WM_NULL` gonderilir; bu klasik `Shell_NotifyIcon`
+/// hilesi olmadan menu ilk tikin ardindan kendiliginden kayboluyor.
+unsafe fn tray_menu(hwnd: HWND) {
+    let menu = match CreatePopupMenu() {
+        Ok(m) => m,
+        Err(_) => return,
+    };
+    let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_OPEN as usize, w!("Open"));
+    let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_DISCONNECT as usize, w!("Disconnect"));
+    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+    let _ = AppendMenuW(menu, MF_STRING, ID_TRAY_QUIT as usize, w!("Quit"));
+
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let _ = SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(
+        menu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+        pt.x,
+        pt.y,
+        None,
+        hwnd,
+        None,
+    )
+    .0 as i32;
+    let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+    let _ = DestroyMenu(menu);
+
+    match cmd {
+        ID_TRAY_OPEN => show(hwnd),
+        ID_TRAY_DISCONNECT => {
+            // Baglanti kesilir, surec ve pencere kalir (durum: `Not connected`).
+            disconnect();
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+        ID_TRAY_QUIT => {
+            // Gercek cikis: ikon `WM_DESTROY`'da silinir, mesaj dongusu biter.
+            let _ = DestroyWindow(hwnd);
+        }
+        _ => {}
+    }
 }
 
 unsafe fn create_fonts(s: f32) {
@@ -558,7 +697,8 @@ unsafe fn create_edit(hwnd: HWND, s: f32) {
     let h = text_h + px(2.0, s);
     let top = l.edit_frame.top + (frame_h - h) / 2;
     let left = l.edit_frame.left + px(6.0, s);
-    let right = l.edit_frame.right - px(6.0, s);
+    // Sagda goz ikonuna yer birak: metin ikonun altina girmesin.
+    let right = l.edit_frame.right - px(36.0, s);
 
     let style = WS_CHILD
         | WS_VISIBLE
@@ -804,53 +944,33 @@ unsafe fn button(hdc: HDC, r: &RECT, s: &str, hover: bool, pressed: bool, sc: f3
     text(hdc, s, x, y, fg, f);
 }
 
-/// Sifre alanindaki **goz ikonu** dugmesi (duz "Show" yazisi yerine).
-/// Basili tutulunca sifre gorunur; ikon da "acik goz" olur.
-unsafe fn eye_button(hdc: HDC, r: &RECT, hover: bool, pressed: bool, sc: f32) {
-    let (bg, fg) = if pressed {
-        (C_ACCENT, C_BG)
-    } else if hover {
-        (C_HOVER, C_TEXT)
-    } else {
-        (C_CARD, C_TEXT)
-    };
-    let br = CreateSolidBrush(bg);
-    let pen = CreatePen(PS_SOLID, 1, C_ACCENT);
-    let old_brush = SelectObject(hdc, br.into());
-    let old_pen = SelectObject(hdc, pen.into());
-    let _ = RoundRect(hdc, r.left, r.top, r.right, r.bottom, px(8.0, sc), px(8.0, sc));
-    SelectObject(hdc, old_pen);
-    SelectObject(hdc, old_brush);
-    let _ = DeleteObject(br.into());
-    let _ = DeleteObject(pen.into());
-
-    // Goz: dis elips (cizgi) + merkez goz bebegi (dolu).
+/// Sifre alaninin **icindeki** goz ikonu (standart gorunum: cerceve yok, sadece glif).
+/// Basili tutulunca sifre gorunur; ikon aksan rengine doner.
+unsafe fn eye_glyph(hdc: HDC, r: &RECT, color: COLORREF, sc: f32) {
     let cx = (r.left + r.right) / 2;
     let cy = (r.top + r.bottom) / 2;
-    let ew = px(19.0, sc).max(10);
-    let eh = px(12.0, sc).max(7);
-    let stroke = px(1.6, sc).max(1);
+    let ew = px(18.0, sc).max(10);
+    let eh = px(11.0, sc).max(7);
+    let stroke = px(1.5, sc).max(1);
 
-    let eye_pen = CreatePen(PS_SOLID, stroke, fg);
-    let inner = CreateSolidBrush(bg);
-    let old_pen = SelectObject(hdc, eye_pen.into());
-    let old_brush = SelectObject(hdc, inner.into());
+    // Goz dis hatti: yatay elips. Ici alan zeminiyle dolu ki metin gorunmesin.
+    let pen = CreatePen(PS_SOLID, stroke, color);
+    let brush = CreateSolidBrush(C_BG);
+    let old_pen = SelectObject(hdc, pen.into());
+    let old_brush = SelectObject(hdc, brush.into());
     let _ = Ellipse(hdc, cx - ew / 2, cy - eh / 2, cx + ew / 2, cy + eh / 2);
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_pen);
-    let _ = DeleteObject(eye_pen.into());
-    let _ = DeleteObject(inner.into());
+    let _ = DeleteObject(pen.into());
+    let _ = DeleteObject(brush.into());
 
-    let pupil = CreateSolidBrush(fg);
-    let pupil_pen = CreatePen(PS_SOLID, 1, fg);
+    // Goz bebegi.
+    let pupil = CreateSolidBrush(color);
     let old_brush = SelectObject(hdc, pupil.into());
-    let old_pen = SelectObject(hdc, pupil_pen.into());
-    let pr = px(3.4, sc).max(2);
+    let pr = px(3.0, sc).max(2);
     let _ = Ellipse(hdc, cx - pr, cy - pr, cx + pr, cy + pr);
-    SelectObject(hdc, old_pen);
     SelectObject(hdc, old_brush);
     let _ = DeleteObject(pupil.into());
-    let _ = DeleteObject(pupil_pen.into());
 }
 
 unsafe fn status_row(hdc: HDC, sc: f32) {
@@ -939,7 +1059,7 @@ unsafe fn draw(hdc: HDC, cw: i32, ch: i32) {
     // Alan zemini: EDIT kontrolunun arka planiyla ayni renk (dikissiz).
     fill(hdc, &l.edit_frame, C_BG);
     frame(hdc, &l.edit_frame, C_BORDER);
-    eye_button(hdc, &l.show_btn, hover == H_SHOW, show_held, sc);
+    eye_glyph(hdc, &l.show_btn, if show_held { C_ACCENT } else { C_MUTED }, sc);
     button(hdc, &l.save_btn, "Save", hover == H_SAVE, false, sc);
 
     status_row(hdc, sc);
@@ -1058,8 +1178,8 @@ unsafe fn click(hwnd: HWND, lp: LPARAM) {
             request_connect();
         }
     } else if inside(&l.close_btn, x, y) {
-        // Pencere = uygulama: kapatmak sureci bitirir.
-        let _ = DestroyWindow(hwnd);
+        // `Close` X ile ayni kurali izler: bagliyken gizler, bagli degilken cikar.
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         return;
     }
 
@@ -1128,8 +1248,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_ERASEBKGND => LRESULT(1),
         WM_CLOSE => {
-            // Pencere = uygulama: X de sureci bitirir (gizlenme yok).
-            let _ = DestroyWindow(hwnd);
+            // Bagliyken X = arka plana gec: pencere gizlenir, surec kare gondermeye
+            // devam eder, tepsi ikonu gorunur. Bagli degilken X = gercek cikis.
+            if connect_requested() {
+                hide_to_tray(hwnd);
+            } else {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_TRAYICON => {
+            // `lp` = kabuk mesaji (NOTIFYICON_VERSION_4 kullanilmadigi icin alt 16 bit).
+            match (lp.0 & 0xFFFF) as u32 {
+                WM_LBUTTONUP => show(hwnd),
+                WM_RBUTTONUP => tray_menu(hwnd),
+                _ => {}
+            }
             LRESULT(0)
         }
         WM_SHOW_SETTINGS => {
@@ -1182,6 +1316,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(1)
         }
         WM_DESTROY => {
+            // Tepsi ikonu surecle birlikte olmemeli: once sil.
+            tray_remove(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
         }

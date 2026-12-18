@@ -10,7 +10,9 @@ if (!code || !password) {
 }
 
 const PORT = process.env.PORT || '8787';
-const url = `ws://127.0.0.1:${PORT}/ws?role=viewer&code=${code}`;
+// Uzak role icin: RELAY_URL=wss://host/ws node test-viewer.mjs <kod> <sifre>
+const base = process.env.RELAY_URL || `ws://127.0.0.1:${PORT}/ws`;
+const url = `${base}?role=viewer&code=${code}`;
 const ws = new WebSocket(url);
 let frames = 0;
 let first = null;
