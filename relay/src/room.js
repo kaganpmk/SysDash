@@ -108,9 +108,22 @@ export class Room {
   }
 
   onHostMessage(ws, ev) {
-    if (typeof ev.data !== 'string') return;
     // 4409 ile düşürülmüş eski host'un kuyrukta kalan mesajları yeni odaya sızmasın.
     if (this.host !== ws) return;
+
+    // İkili kare (1 bayt başlık + deflate JSON): doğrulanmış viewer'lara AYNEN gider.
+    // Röle içeriği açmaz, sıkıştırmayı bilmez — yalnız iletir.
+    if (typeof ev.data !== 'string') {
+      for (const [viewer, st] of this.viewers) {
+        if (!st.verified) continue;
+        try {
+          viewer.send(ev.data);
+        } catch {
+          this.closeViewer(viewer, st, CLOSE.HOST_GONE, 'host gone');
+        }
+      }
+      return;
+    }
 
     const type = messageType(ev.data);
 

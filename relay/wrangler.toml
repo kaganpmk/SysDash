@@ -26,10 +26,12 @@ class_name = "Room"
 tag = "v1"
 new_sqlite_classes = ["Room"]
 
-# Ozel alan adi (zone: alperpamuk.me, ayni Cloudflare hesabinda olmali).
+# Ozel alan adi YERINE route: custom domain sertifikasi CT logunda olmadigi icin
+# Chrome `ERR_CERTIFICATE_TRANSPARENCY_REQUIRED` veriyordu. Route, zone'un
+# universal sertifikasini (*.alperpamuk.me) kullanir; o sertifika gecerli.
 [[routes]]
-pattern = "sysdash.alperpamuk.me"
-custom_domain = true
+pattern = "sysdash.alperpamuk.me/*"
+zone_name = "alperpamuk.me"
 
 [observability]
 enabled = true

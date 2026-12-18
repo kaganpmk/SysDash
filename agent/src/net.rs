@@ -142,6 +142,38 @@ pub fn relay_url() -> String {
     DEFAULT_RELAY_URL.to_string()
 }
 
+/// Kareyi tel icin paketler: **1 bayt baslik + govde**.
+///
+/// - `0x01` → govde ham deflate (RFC 1951) ile sikistirilmis JSON
+/// - `0x00` → govde duz JSON (sikistirma kazanc saglamazsa)
+///
+/// `permessage-deflate` kullanilmiyor: Cloudflare Worker'lari WebSocket
+/// uzantisi anlasmiyor. Bu yuzden sikistirma uygulama katmaninda yapiliyor;
+/// role govdeyi oldugu gibi iletir, viewer `DecompressionStream('deflate-raw')`
+/// ile acar. Olcum: 717 B → ~330 B (%54).
+fn pack_frame(json: &str) -> Vec<u8> {
+    use flate2::write::DeflateEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+
+    let mut enc = DeflateEncoder::new(Vec::with_capacity(json.len() / 2), Compression::new(6));
+    if enc.write_all(json.as_bytes()).is_ok() {
+        if let Ok(out) = enc.finish() {
+            // Baslik + govde duz JSON'dan kucukse sikistirilmis gonderilir.
+            if out.len() + 1 < json.len() {
+                let mut v = Vec::with_capacity(out.len() + 1);
+                v.push(0x01);
+                v.extend_from_slice(&out);
+                return v;
+            }
+        }
+    }
+    let mut v = Vec::with_capacity(json.len() + 1);
+    v.push(0x00);
+    v.extend_from_slice(json.as_bytes());
+    v
+}
+
 /// `base` + `?role=host&code=NNNNNN` (base'de zaten `?` varsa `&`).
 fn endpoint(base: &str, code: &str) -> String {
     let sep = if base.contains('?') { '&' } else { '?' };
@@ -318,7 +350,7 @@ fn session(
         // ok:true olana kadar tek kare bile gönderilmez.
         if authed && Instant::now() >= next_frame {
             let frame = sensors.frame().to_json();
-            ws.send(Message::text(frame))
+            ws.send(Message::Binary(pack_frame(&frame).into()))
                 .map_err(|e| format!("gönderim: {e}"))?;
             next_frame += FRAME_INTERVAL;
             let now = Instant::now();

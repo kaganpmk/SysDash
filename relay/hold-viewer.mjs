@@ -14,7 +14,10 @@ const proof = (nonce) => {
   return createHmac('sha256', key).update(nonce).digest('hex');
 };
 
+ws.binaryType = 'arraybuffer';
 ws.onmessage = (e) => {
+  // Ikili kare (sikistirilmis): yalniz say, cozme.
+  if (typeof e.data !== 'string') { frames++; bytes += e.data.byteLength; return; }
   const m = JSON.parse(e.data);
   if (m.type === 'auth_challenge') ws.send(JSON.stringify({ type: 'auth_proof', proof: proof(m.nonce) }));
   else if (m.type === 'paired') console.log('paired');

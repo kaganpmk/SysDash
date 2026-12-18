@@ -1554,12 +1554,34 @@
     }
 
     state.ws = ws;
+    ws.binaryType = 'arraybuffer';
     ws.onmessage = function (ev) { onMessage(ev.data); };
     ws.onclose = function (ev) { onClose(ev); };
     ws.onerror = function () { /* onclose devralır */ };
   }
 
-  function onMessage(raw) {
+  // Kare paketi: 1 bayt baslik + govde. 0x01 = ham deflate JSON, 0x00 = duz JSON.
+  // Sikistirma uygulama katmaninda (permessage-deflate Cloudflare Worker'da yok).
+  async function unpackFrame(raw) {
+    if (typeof raw === 'string') return raw;
+    try {
+      var buf = new Uint8Array(raw);
+      var kind = buf[0];
+      var body = buf.subarray(1);
+      if (kind === 0x01) {
+        var ds = new DecompressionStream('deflate-raw');
+        var stream = new Blob([body]).stream().pipeThrough(ds);
+        return await new Response(stream).text();
+      }
+      return new TextDecoder().decode(body);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function onMessage(raw) {
+    raw = await unpackFrame(raw);
+    if (raw == null) return;
     var msg;
     try { msg = JSON.parse(raw); } catch (e) { return; }
     if (!msg || typeof msg !== 'object') return;

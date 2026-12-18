@@ -23,6 +23,16 @@ pub struct Sensors {
     disks: Disks,
     gpu: gpu::GpuSensor,
     last_net: Instant,
+    /// Son hesaplanan ag karesi (1,5 sn icinde tekrar sorulursa bu doner).
+    cached_net: Option<Net>,
+    /// Ping 10 sn'de bir olculur: her karede TCP baglantisi acmak pahali.
+    last_ping: Instant,
+    cached_ping: Option<u64>,
+    /// WMI CPU sicakligi 5 sn'de bir okunur (her karede VARIANT/String ayirmasi).
+    last_temp: Instant,
+    cached_temp: Option<f64>,
+    /// Disk listesi 10 sn'de bir tazelenir.
+    last_disks: Instant,
     ping_target: SocketAddr,
     host: String,
 }
@@ -44,6 +54,12 @@ impl Sensors {
             disks,
             gpu: gpu::GpuSensor::new(),
             last_net: Instant::now(),
+            cached_net: None,
+            last_ping: Instant::now() - Duration::from_secs(60),
+            cached_ping: None,
+            last_temp: Instant::now() - Duration::from_secs(60),
+            cached_temp: None,
+            last_disks: Instant::now() - Duration::from_secs(60),
             ping_target: "1.1.1.1:443"
                 .parse()
                 .unwrap_or_else(|_| SocketAddr::from(([1, 1, 1, 1], 443))),
@@ -67,7 +83,11 @@ impl Sensors {
         let t1 = std::time::Instant::now();
         self.networks.refresh(true);
         let t2 = std::time::Instant::now();
-        self.disks.refresh(true);
+        // Disk listesi 10 sn'de bir: her karede tazelemek bosuna is.
+        if self.last_disks.elapsed() >= Duration::from_secs(10) {
+            self.disks.refresh(true);
+            self.last_disks = Instant::now();
+        }
         let t3 = std::time::Instant::now();
 
         let cpu = self.cpu();
@@ -105,7 +125,7 @@ impl Sensors {
         }
     }
 
-    fn cpu(&self) -> Cpu {
+    fn cpu(&mut self) -> Cpu {
         let pct = self.sys.global_cpu_usage() as f64;
         let name = self
             .sys
@@ -113,9 +133,14 @@ impl Sensors {
             .first()
             .map(|c| c.brand().trim().to_string())
             .unwrap_or_default();
+        // WMI sorgusu pahali (~1 ms + her hucre icin ayirma): 5 sn'de bir.
+        if self.last_temp.elapsed() >= Duration::from_secs(5) {
+            self.cached_temp = cpu_temp::read();
+            self.last_temp = Instant::now();
+        }
         Cpu {
             pct: round1(pct.clamp(0.0, 100.0)),
-            temp: cpu_temp::read(),
+            temp: self.cached_temp,
             name,
         }
     }
@@ -132,7 +157,14 @@ impl Sensors {
     }
 
     fn net(&mut self) -> Net {
+        // Ag sayaclari 1,5 sn'de bir tazelenir; arada son deger doner.
+        if self.last_net.elapsed() < Duration::from_millis(1500) {
+            if let Some(n) = &self.cached_net {
+                return n.clone();
+            }
+        }
         let elapsed = self.last_net.elapsed().as_secs_f64().max(0.001);
+        self.networks.refresh(true);
         self.last_net = Instant::now();
 
         let mut down_bytes: u64 = 0;
@@ -161,20 +193,27 @@ impl Sensors {
         let down_mbps = down_bytes as f64 * 8.0 / 1_000_000.0 / elapsed;
         let up_mbps = up_bytes as f64 * 8.0 / 1_000_000.0 / elapsed;
 
-        Net {
+        let n = Net {
             down_mbps: round1(down_mbps),
             up_mbps: round1(up_mbps),
             ping_ms: self.ping(),
             iface,
-        }
+        };
+        self.cached_net = Some(n.clone());
+        n
     }
 
-    fn ping(&self) -> Option<u64> {
-        let start = Instant::now();
-        match TcpStream::connect_timeout(&self.ping_target, PING_TIMEOUT) {
-            Ok(_) => Some(start.elapsed().as_millis() as u64),
-            Err(_) => None,
+    fn ping(&mut self) -> Option<u64> {
+        // Her karede TCP baglantisi acmak pahali (11-35 ms): 10 sn'de bir olc.
+        if self.last_ping.elapsed() >= Duration::from_secs(10) {
+            let start = Instant::now();
+            self.cached_ping = match TcpStream::connect_timeout(&self.ping_target, PING_TIMEOUT) {
+                Ok(_) => Some(start.elapsed().as_millis() as u64),
+                Err(_) => None,
+            };
+            self.last_ping = Instant::now();
         }
+        self.cached_ping
     }
 
     fn disks(&self) -> Vec<Disk> {
