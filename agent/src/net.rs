@@ -198,6 +198,8 @@ pub fn run() -> Result<(), String> {
 
     let mut attempt = 0usize;
     let mut url_idx = 0usize;
+    // En az bir kez viewer baglandiysa, kopma sonrasi 2 dk penceresi yeniden baslar.
+    let mut saw_viewer = false;
     let mut was_requested = false;
     // Sayac surec basinda sifirlanir: `Connect`'ten once gecen sure sayilmaz.
     touch_viewer();
@@ -245,7 +247,10 @@ pub fn run() -> Result<(), String> {
         match session(&url, &key, &mut sensors, gen) {
             // Oturum doğrulandıysa geri çekilmeyi sıfırla: kopma sonrası ilk
             // bekleme yine 1 sn olur (1, 2, 4, …).
-            Ok(true) => attempt = 0,
+            Ok(true) => {
+                attempt = 0;
+                saw_viewer = true;
+            }
             Ok(false) => {}
             Err(e) => {
                 log(&format!("bağlantı hatası: {e}"));
@@ -258,6 +263,11 @@ pub fn run() -> Result<(), String> {
 
         // Oturum bitti: viewer sayacı sıfırlanır (durum satırına dokunmadan).
         ui::clear_viewers();
+        // Viewer gorulduyse kopma (ornegin Cloudflare baglantiyi kesti) hemen
+        // "2 dk doldu" sayilmasin: pencere yeniden baslar, ajan baglanmayi dener.
+        if saw_viewer {
+            touch_viewer();
+        }
 
         if !ui::connect_requested() {
             ui::set_status(ui::Status::NotConnected);
@@ -300,6 +310,10 @@ fn session(
     let mut authed = false;
     let mut ever_authed = false;
     let mut next_frame = Instant::now();
+    // Bos baglanti: viewer yokken kare gitmedigi icin WebSocket bosta kaliyor ve
+    // Cloudflare bir sure sonra kapatiyor ("Connection reset without closing
+    // handshake"). 30 sn'de bir kucuk keepalive gonderilir.
+    let mut next_keepalive = Instant::now() + Duration::from_secs(30);
 
     loop {
         // Kullanıcı `Disconnect` dedi ya da şifre değişti mi?
@@ -313,6 +327,12 @@ fn session(
             log("2 dk boyunca viewer gelmedi, oturum kesiliyor");
             ui::disconnect();
             return Ok(ever_authed);
+        }
+
+        // Bosta kalan baglanti icin keepalive (yalniz viewer yokken gerekli).
+        if !authed && Instant::now() >= next_keepalive {
+            let _ = ws.send(Message::text(r#"{"type":"keepalive"}"#));
+            next_keepalive = Instant::now() + Duration::from_secs(30);
         }
 
         match ws.read() {
