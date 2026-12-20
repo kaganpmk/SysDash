@@ -1608,9 +1608,23 @@
       case 'viewer_left':
         return;
       default:
+        state.lastFrameAt = Date.now();
         renderFrame(msg);
     }
   }
+
+  // Kare akisi durursa (telefon uykuya daldi, ag koptu) baglanti sessizce
+  // olmus olabilir: 12 sn kare gelmezse soket kapatilir, `onClose` yeniden
+  // baglanmayi baslatir. Boylece ekranda donmus deger kalmaz.
+  setInterval(function () {
+    var ws = state.ws;
+    if (!ws || ws.readyState !== 1) return;
+    if (!state.lastFrameAt) return;
+    if (Date.now() - state.lastFrameAt > 12000) {
+      state.lastFrameAt = 0;
+      try { ws.close(); } catch (e) { /* yok say */ }
+    }
+  }, 5000);
 
   function onClose(ev) {
     state.ws = null;

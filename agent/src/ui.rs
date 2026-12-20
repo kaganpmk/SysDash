@@ -148,6 +148,8 @@ static CONNECT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static CONNECT_GEN: AtomicU64 = AtomicU64::new(0);
 /// Dogrulanmis viewer sayisi (`viewer_joined` / `viewer_left`).
 static VIEWERS: AtomicU32 = AtomicU32::new(0);
+/// Bu `Connect` oturumunda en az bir viewer goruldu mu? (2 dk kurali icin)
+static EVER_HAD_VIEWER: AtomicBool = AtomicBool::new(false);
 /// `Show` dugmesi basili mi (sifre duz metin).
 
 pub fn set_status(s: Status) {
@@ -181,8 +183,22 @@ pub fn clear_viewers() {
     VIEWERS.store(0, Ordering::Relaxed);
 }
 
+/// Bu `Connect` oturumunda **en az bir kez** viewer bağlandı mı?
+///
+/// 2 dk kuralı yalnız "hiç viewer gelmedi" durumu için geçerli. Bir kez viewer
+/// geldiyse (sonra telefon uykuya dalıp düşse bile) ajan bağlantıyı bırakmaz,
+/// yeniden bağlanmayı dener — kullanıcı `Disconnect` demedikçe.
+pub fn ever_had_viewer() -> bool {
+    EVER_HAD_VIEWER.load(Ordering::Relaxed)
+}
+
+pub fn mark_viewer_seen() {
+    EVER_HAD_VIEWER.store(true, Ordering::Relaxed);
+}
+
 /// `Connect`: role baglanma istegini acar.
 pub fn request_connect() {
+    EVER_HAD_VIEWER.store(false, Ordering::Relaxed);
     CONNECT_REQUESTED.store(true, Ordering::Relaxed);
     CONNECT_GEN.fetch_add(1, Ordering::Relaxed);
     set_status(Status::Connecting);
@@ -190,6 +206,7 @@ pub fn request_connect() {
 
 /// `Disconnect` (veya 2 dk kurali): istegi kapatir, durumu `Not connected` yapar.
 pub fn disconnect() {
+    EVER_HAD_VIEWER.store(false, Ordering::Relaxed);
     CONNECT_REQUESTED.store(false, Ordering::Relaxed);
     VIEWERS.store(0, Ordering::Relaxed);
     set_status(Status::NotConnected);
@@ -202,6 +219,9 @@ pub fn viewers() -> u32 {
 
 /// Viewer sayacini gunceller ve durum satirini turetir.
 pub fn add_viewer(delta: i32) {
+    if delta > 0 {
+        EVER_HAD_VIEWER.store(true, Ordering::Relaxed);
+    }
     let cur = VIEWERS.load(Ordering::Relaxed) as i32;
     let next = (cur + delta).max(0) as u32;
     VIEWERS.store(next, Ordering::Relaxed);

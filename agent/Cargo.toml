@@ -1,6 +1,6 @@
 [package]
 name = "system-dashboard"
-version = "2.0.9"
+version = "2.1.0"
 edition = "2021"
 description = "System Dashboard — live system monitor for the iPad viewer"
 publish = false

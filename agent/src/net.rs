@@ -198,8 +198,6 @@ pub fn run() -> Result<(), String> {
 
     let mut attempt = 0usize;
     let mut url_idx = 0usize;
-    // En az bir kez viewer baglandiysa, kopma sonrasi 2 dk penceresi yeniden baslar.
-    let mut saw_viewer = false;
     let mut was_requested = false;
     // Sayac surec basinda sifirlanir: `Connect`'ten once gecen sure sayilmaz.
     touch_viewer();
@@ -247,10 +245,7 @@ pub fn run() -> Result<(), String> {
         match session(&url, &key, &mut sensors, gen) {
             // Oturum doğrulandıysa geri çekilmeyi sıfırla: kopma sonrası ilk
             // bekleme yine 1 sn olur (1, 2, 4, …).
-            Ok(true) => {
-                attempt = 0;
-                saw_viewer = true;
-            }
+            Ok(true) => attempt = 0,
             Ok(false) => {}
             Err(e) => {
                 log(&format!("bağlantı hatası: {e}"));
@@ -263,9 +258,8 @@ pub fn run() -> Result<(), String> {
 
         // Oturum bitti: viewer sayacı sıfırlanır (durum satırına dokunmadan).
         ui::clear_viewers();
-        // Viewer gorulduyse kopma (ornegin Cloudflare baglantiyi kesti) hemen
-        // "2 dk doldu" sayilmasin: pencere yeniden baslar, ajan baglanmayi dener.
-        if saw_viewer {
+        // Kopma sonrasi sayac yenilenir: ajan hemen "2 dk doldu" deyip dusmesin.
+        if ui::ever_had_viewer() {
             touch_viewer();
         }
 
@@ -273,7 +267,7 @@ pub fn run() -> Result<(), String> {
             ui::set_status(ui::Status::NotConnected);
             continue;
         }
-        if idle_expired() {
+        if !ui::ever_had_viewer() && idle_expired() {
             log("2 dk boyunca viewer gelmedi, bağlantı kesiliyor");
             ui::disconnect();
             continue;
@@ -321,9 +315,10 @@ fn session(
             log("bağlantı kontrolü değişti, oturum kesiliyor");
             return Ok(ever_authed);
         }
-        // 2 dk kuralı: viewer yoksa ve süre dolduysa kopar. `authed` ise viewer
-        // var sayılır (viewer_joined mesajı gelmese bile).
-        if !authed && ui::viewers() == 0 && idle_expired() {
+        // 2 dk kuralı: **hiç viewer gelmediyse** ve süre dolduysa kopar.
+        // Bir kez viewer geldiyse (telefon uykuya dalıp düşse bile) bağlantı
+        // bırakılmaz; kullanıcı `Disconnect` diyene kadar yeniden denenir.
+        if !ui::ever_had_viewer() && idle_expired() {
             log("2 dk boyunca viewer gelmedi, oturum kesiliyor");
             ui::disconnect();
             return Ok(ever_authed);
@@ -346,6 +341,7 @@ fn session(
                         // durum `Connected` olur. `viewer_joined` mesajina guvenmiyoruz
                         // (roleden gelmeyebiliyor); auth basarisi tek basina yeter.
                         touch_viewer();
+                        ui::mark_viewer_seen();
                         ui::set_status(ui::Status::Connected);
                         log("viewer doğrulandı, kare akışı başlıyor");
                     }
