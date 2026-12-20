@@ -772,8 +772,10 @@ unsafe extern "system" fn edit_subclass(
     _id: usize,
     _data: usize,
 ) -> LRESULT {
-    // WM_SETFOCUS = 0x0007, WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102
-    if msg == 0x0007 || msg == 0x0100 || msg == 0x0102 {
+    // Yalniz **yazmaya baslayinca** temizle (WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102).
+    // WM_SETFOCUS'u sayma: acilista `show()` alana odak veriyor ve yer tutucu
+    // hemen siliniyordu — sifre kayitli olsa bile alan bos gorunuyordu.
+    if msg == 0x0100 || msg == 0x0102 {
         clear_placeholder();
     }
     DefSubclassProc(hwnd, msg, wp, lp)
