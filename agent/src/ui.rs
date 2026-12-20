@@ -419,12 +419,6 @@ pub fn run() -> Result<(), String> {
         if RegisterClassW(&wc) == 0 {
             return Err(format!("RegisterClassW: {}", GetLastError().0));
         }
-        crate::log_line(&format!(
-            "teshis: sinif kayitli, hinst={:?}, ekran={}x{}, olcek={s}",
-            hinst.0,
-            GetSystemMetrics(SM_CXSCREEN),
-            GetSystemMetrics(SM_CYSCREEN)
-        ));
 
         // Sabit boyut: cerceve kalin degil, kucultme dugmesi var, topmost degil.
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;

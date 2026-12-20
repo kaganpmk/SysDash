@@ -2,12 +2,16 @@
 
 Turn an old phone or tablet into a live system dashboard for your PC.
 
-[Download](https://github.com/kaganpmk/sysdash/releases/latest) · [How it works](#how-it-works)
+[Download](https://github.com/kaganpmk/sysdash/releases/latest) · [How it works](#how-it-works) · [Watch the demo](docs/media/dashboard-demo.mp4)
+
+<img src="docs/media/dashboard-mobile.png" width="260" alt="System Dashboard on a phone"> <img src="docs/media/dashboard-desktop.png" width="520" alt="System Dashboard in a browser">
+
+<img src="docs/media/app-window.png" width="380" alt="The PC app window">
 
 ## What it does
 
 - CPU load + temperature, GPU load/temp/VRAM (NVIDIA, AMD, Intel), RAM, network up/down + ping,
-  disks, uptime — updated once per second.
+  disks, uptime — a new frame every 3 seconds, animated smoothly in between.
 - The PC app is a single 0.8 MB executable. The UI runs in any browser on your network or anywhere.
 - Closing the window while connected keeps the app running in the **system tray** (left-click the
   tray icon to reopen it, right-click for **Open / Disconnect / Quit**).
@@ -38,11 +42,18 @@ PC app --wss--> Cloudflare Worker relay --wss--> browser
 
 ## Performance
 
-| | |
-|---|---|
-| Memory | ~26 MB |
-| CPU | ~0.3% of one core |
-| Executable | 0.8 MB |
+Measured on a 16-core laptop, 60-second windows:
+
+| State | Memory (private) | CPU (one core) |
+|---|---|---|
+| Idle (not connected) | 9.9 MB | 0.00% |
+| Connected, no viewer | 10.8 MB | 0.27% |
+| Streaming to a viewer | 31.4 MB | 0.42% |
+
+- Executable: **0.9 MB**, single file, no runtime to install.
+- Network: **364 bytes per frame**, one frame every 3 s → **~315 MB/month** if left streaming 24/7.
+- The 31 MB while streaming is mostly the NVIDIA driver DLL, loaded only when a viewer is
+  connected (it is what provides the GPU temperature).
 
 ## Uninstall
 
