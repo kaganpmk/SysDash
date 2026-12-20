@@ -2,11 +2,9 @@
 
 Turn an old phone or tablet into a live system dashboard for your PC.
 
-[Download](https://github.com/kaganpmk/sysdash/releases/latest) · [How it works](#how-it-works) · [Watch the demo](docs/media/dashboard-demo.mp4)
+[Download](https://github.com/kaganpmk/sysdash/releases/latest) · [How it works](#how-it-works)
 
-<img src="docs/media/dashboard-mobile.png" width="260" alt="System Dashboard on a phone"> <img src="docs/media/dashboard-desktop.png" width="520" alt="System Dashboard in a browser">
-
-<img src="docs/media/app-window.png" width="380" alt="The PC app window">
+![System Dashboard in a browser](docs/media/dashboard-desktop.png)
 
 ## What it does
 
