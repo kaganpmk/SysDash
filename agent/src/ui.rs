@@ -74,7 +74,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_SEPARATOR, MF_STRING, MSG,
     PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_QUIT,
+    WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_PAINT, WM_QUIT,
     WM_RBUTTONUP, WM_SETFONT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_CHILD,
     WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WINDOW_EX_STYLE,
     WINDOW_STYLE,
@@ -149,7 +149,6 @@ static CONNECT_GEN: AtomicU64 = AtomicU64::new(0);
 /// Dogrulanmis viewer sayisi (`viewer_joined` / `viewer_left`).
 static VIEWERS: AtomicU32 = AtomicU32::new(0);
 /// `Show` dugmesi basili mi (sifre duz metin).
-static SHOW_HELD: AtomicBool = AtomicBool::new(false);
 
 pub fn set_status(s: Status) {
     STATUS.store(s as u8, Ordering::Relaxed);
@@ -245,7 +244,6 @@ const H_NONE: u8 = 0;
 const H_COPY: u8 = 1;
 const H_SAVE: u8 = 2;
 const H_CLOSE: u8 = 3;
-const H_SHOW: u8 = 4;
 const H_CONNECT: u8 = 5;
 
 fn scale() -> f32 {
@@ -284,7 +282,6 @@ struct Layout {
     card_code: RECT,
     card_pass: RECT,
     copy_btn: RECT,
-    show_btn: RECT,
     save_btn: RECT,
     connect_btn: RECT,
     close_btn: RECT,
@@ -306,7 +303,6 @@ fn layout() -> Layout {
         copy_btn: r(306.0, 46.0, 386.0, 76.0),
         // Goz ikonu ayri dugme degil: sifre alaninin ICINDE, sag kenarda (standart).
         edit_frame: r(34.0, 164.0, 300.0, 192.0),
-        show_btn: r(264.0, 164.0, 298.0, 192.0),
         save_btn: r(308.0, 164.0, 386.0, 192.0),
         connect_btn: r(196.0, 244.0, 306.0, 272.0),
         close_btn: r(316.0, 244.0, 386.0, 272.0),
@@ -702,8 +698,7 @@ unsafe fn create_edit(hwnd: HWND, s: f32) {
     let h = text_h + px(2.0, s);
     let top = l.edit_frame.top + (frame_h - h) / 2;
     let left = l.edit_frame.left + px(6.0, s);
-    // Sagda goz ikonuna yer birak: metin ikonun altina girmesin.
-    let right = l.edit_frame.right - px(36.0, s);
+    let right = l.edit_frame.right - px(6.0, s);
 
     let style = WS_CHILD
         | WS_VISIBLE
@@ -791,18 +786,6 @@ unsafe fn clear_placeholder() {
         return;
     }
     let _ = SetWindowTextW(HWND(h as *mut c_void), w!(""));
-}
-
-/// `Show` dugmesi: basili tutulurken sifre duz metin, birakilinca tekrar maskeli.
-unsafe fn set_password_visible(visible: bool) {
-    let h = EDIT_HWND.load(Ordering::Relaxed);
-    if h == 0 {
-        return;
-    }
-    let edit = HWND(h as *mut c_void);
-    let ch = if visible { 0 } else { PASSWORD_CHAR };
-    SendMessageW(edit, EM_SETPASSWORDCHAR, Some(WPARAM(ch)), Some(LPARAM(0)));
-    let _ = InvalidateRect(Some(edit), None, true);
 }
 
 // --- cizim ----------------------------------------------------------------
@@ -995,35 +978,6 @@ unsafe fn button(hdc: HDC, r: &RECT, s: &str, hover: bool, pressed: bool, sc: f3
     text(hdc, s, x, y, fg, f);
 }
 
-/// Sifre alaninin **icindeki** goz ikonu (standart gorunum: cerceve yok, sadece glif).
-/// Basili tutulunca sifre gorunur; ikon aksan rengine doner.
-unsafe fn eye_glyph(hdc: HDC, r: &RECT, color: COLORREF, sc: f32) {
-    let cx = (r.left + r.right) / 2;
-    let cy = (r.top + r.bottom) / 2;
-    let ew = px(18.0, sc).max(10);
-    let eh = px(11.0, sc).max(7);
-    let stroke = px(1.5, sc).max(1);
-
-    // Goz dis hatti: yatay elips. Ici alan zeminiyle dolu ki metin gorunmesin.
-    let pen = CreatePen(PS_SOLID, stroke, color);
-    let brush = CreateSolidBrush(C_BG);
-    let old_pen = SelectObject(hdc, pen.into());
-    let old_brush = SelectObject(hdc, brush.into());
-    let _ = Ellipse(hdc, cx - ew / 2, cy - eh / 2, cx + ew / 2, cy + eh / 2);
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
-    let _ = DeleteObject(pen.into());
-    let _ = DeleteObject(brush.into());
-
-    // Goz bebegi.
-    let pupil = CreateSolidBrush(color);
-    let old_brush = SelectObject(hdc, pupil.into());
-    let pr = px(3.0, sc).max(2);
-    let _ = Ellipse(hdc, cx - pr, cy - pr, cx + pr, cy + pr);
-    SelectObject(hdc, old_brush);
-    let _ = DeleteObject(pupil.into());
-}
-
 unsafe fn status_row(hdc: HDC, sc: f32) {
     let st = status();
     let (label_text, color) = match st {
@@ -1086,7 +1040,6 @@ unsafe fn draw(hdc: HDC, cw: i32, ch: i32) {
     let l = layout();
     let sc = l.scale;
     let hover = HOVER.load(Ordering::Relaxed);
-    let show_held = SHOW_HELD.load(Ordering::Relaxed);
 
     fill(
         hdc,
@@ -1110,7 +1063,6 @@ unsafe fn draw(hdc: HDC, cw: i32, ch: i32) {
     // Alan zemini: EDIT kontrolunun arka planiyla ayni renk (dikissiz).
     fill(hdc, &l.edit_frame, C_BG);
     frame(hdc, &l.edit_frame, C_BORDER);
-    eye_glyph(hdc, &l.show_btn, if show_held { C_ACCENT } else { C_MUTED }, sc);
     button(hdc, &l.save_btn, "Save", hover == H_SAVE, false, sc);
 
     status_row(hdc, sc);
@@ -1160,8 +1112,7 @@ fn paint_key() -> u32 {
     let st = STATUS.load(Ordering::Relaxed) as u32;
     let toast = toast_text().is_some() as u32;
     let hover = HOVER.load(Ordering::Relaxed) as u32;
-    let show = SHOW_HELD.load(Ordering::Relaxed) as u32;
-    st | (toast << 4) | (hover << 8) | (show << 12)
+    st | (toast << 4) | (hover << 8)
 }
 
 // --- eylemler -------------------------------------------------------------
@@ -1207,8 +1158,6 @@ unsafe fn save_password(hwnd: HWND) {
         Ok(()) => {
             // Alan **bos kalmaz**: sifre alanda durur, `ES_PASSWORD` karakter
             // sayisi kadar `•` gosterir. `Show` basili tutulunca duz metin.
-            SHOW_HELD.store(false, Ordering::Relaxed);
-            set_password_visible(false);
             // Yeni anahtar bellekteki eski anahtarin yerine gecer: calisan oturumu
             // kes ve ayni surec icinde yeni sifreyle yeniden baglan.
             net::request_reconnect();
@@ -1250,8 +1199,6 @@ unsafe fn hover(hwnd: HWND, lp: LPARAM) {
         H_COPY
     } else if inside(&l.save_btn, x, y) {
         H_SAVE
-    } else if inside(&l.show_btn, x, y) {
-        H_SHOW
     } else if inside(&l.connect_btn, x, y) {
         H_CONNECT
     } else if inside(&l.close_btn, x, y) {
@@ -1341,22 +1288,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             LRESULT(0)
         }
-        WM_LBUTTONDOWN => {
-            // `Show`: basili tutuldugu surece sifre duz metin.
-            let (x, y) = point(lp);
-            let l = layout();
-            if inside(&l.show_btn, x, y) {
-                SHOW_HELD.store(true, Ordering::Relaxed);
-                set_password_visible(true);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
-            LRESULT(0)
-        }
         WM_LBUTTONUP => {
-            if SHOW_HELD.swap(false, Ordering::Relaxed) {
-                set_password_visible(false);
-                let _ = InvalidateRect(Some(hwnd), None, false);
-            }
             click(hwnd, lp);
             LRESULT(0)
         }
