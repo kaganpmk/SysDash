@@ -54,7 +54,10 @@ async function serveViewer(request, env, url) {
   const assetUrl = new URL('/', url);
   const res = await env.ASSETS.fetch(new Request(assetUrl.toString(), request));
   const headers = new Headers(res.headers);
-  headers.set('cache-control', 'no-cache');
+  // `no-store`: sayfa hic onbellege alinmasin. `no-cache` tarayiciya "once
+  // dogrula" der ama telefonda kayitli sayfa eski surumde kalabiliyordu
+  // (animasyon 1 sn'de takili kaliyordu). Kucuk bir HTML, onbellege gerek yok.
+  headers.set('cache-control', 'no-store, must-revalidate');
   return new Response(res.body, { status: res.status, headers });
 }
 
