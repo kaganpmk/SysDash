@@ -60,7 +60,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    DefSubclassProc, SetWindowSubclass, Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
+    NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRectEx, AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
@@ -68,7 +69,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetDlgItem, GetSystemMetrics, GetWindowTextW, IsIconic, IsWindowVisible,
     LoadCursorW, LoadImageW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, PostQuitMessage,
     RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetTimer, ShowWindow,
-    TrackPopupMenu, TranslateMessage, ASFW_ANY, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_PASSWORD,
+    SetWindowTextW, TrackPopupMenu, TranslateMessage, ASFW_ANY, CS_HREDRAW, CS_VREDRAW,
+    ES_AUTOHSCROLL, ES_PASSWORD,
     HICON, HMENU, IDC_ARROW, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, MF_SEPARATOR, MF_STRING, MSG,
     PM_REMOVE, QS_ALLINPUT, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL,
     TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CTLCOLOREDIT, WM_DESTROY,
@@ -216,6 +218,9 @@ pub fn add_viewer(delta: i32) {
 // --- pencere durumu -------------------------------------------------------
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 static EDIT_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Sifre alaninda **yer tutucu noktalar** mi var? Kayitli sifre varsa alan bos
+/// gorunmesin diye uzunluk kadar `•` yazilir; kullanici alana dokununca silinir.
+static PLACEHOLDER: AtomicBool = AtomicBool::new(false);
 static MUTEX_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static EVENT_HANDLE: AtomicIsize = AtomicIsize::new(0);
 /// Tepsi ikonu su an eklendi mi? (yalniz pencere gizliyken `true`)
@@ -414,6 +419,12 @@ pub fn run() -> Result<(), String> {
         if RegisterClassW(&wc) == 0 {
             return Err(format!("RegisterClassW: {}", GetLastError().0));
         }
+        crate::log_line(&format!(
+            "teshis: sinif kayitli, hinst={:?}, ekran={}x{}, olcek={s}",
+            hinst.0,
+            GetSystemMetrics(SM_CXSCREEN),
+            GetSystemMetrics(SM_CYSCREEN)
+        ));
 
         // Sabit boyut: cerceve kalin degil, kucultme dugmesi var, topmost degil.
         let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
@@ -740,6 +751,50 @@ unsafe fn create_edit(hwnd: HWND, s: f32) {
         Some(WPARAM(PASSWORD_CHAR)),
         Some(LPARAM(0)),
     );
+
+    // Kayitli sifre varsa alan **bos gorunmesin**: uzunlugu kadar nokta yaz.
+    // Yer tutucu oldugu icin `Save` bunu sifre sanmaz (bkz. `save_password`).
+    if let Some(n) = config::password_len() {
+        if n > 0 {
+            let dots: Vec<u16> = std::iter::repeat(PASSWORD_CHAR as u16).take(n).collect();
+            let s = String::from_utf16_lossy(&dots);
+            let wide: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
+            PLACEHOLDER.store(true, Ordering::Relaxed);
+            // Alana dokununca yer tutucuyu sil.
+            let _ = SetWindowSubclass(edit, Some(edit_subclass), 1, 0);
+        }
+    }
+}
+
+/// Sifre alaninin alt sinif yordami: kullanici alana tiklayip yazmaya baslayinca
+/// yer tutucu noktalari silinir. Ust pencerenin `WM_COMMAND`'ini kullanmiyoruz —
+/// o yol pencere olusumunu bozuyordu.
+unsafe extern "system" fn edit_subclass(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    // WM_SETFOCUS = 0x0007, WM_KEYDOWN = 0x0100, WM_CHAR = 0x0102
+    if msg == 0x0007 || msg == 0x0100 || msg == 0x0102 {
+        clear_placeholder();
+    }
+    DefSubclassProc(hwnd, msg, wp, lp)
+}
+
+/// Yer tutucu noktalari siler (kullanici alana tiklayinca cagrilir).
+unsafe fn clear_placeholder() {
+    if !PLACEHOLDER.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let h = EDIT_HWND.load(Ordering::Relaxed);
+    if h == 0 {
+        return;
+    }
+    let _ = SetWindowTextW(HWND(h as *mut c_void), w!(""));
 }
 
 /// `Show` dugmesi: basili tutulurken sifre duz metin, birakilinca tekrar maskeli.
@@ -1134,6 +1189,11 @@ unsafe fn copy_code() {
 }
 
 unsafe fn save_password(hwnd: HWND) {
+    // Alan yalniz yer tutucu noktalari gosteriyorsa sifre degismedi.
+    if PLACEHOLDER.load(Ordering::Relaxed) {
+        toast("Password unchanged");
+        return;
+    }
     let edit = match GetDlgItem(Some(hwnd), ID_EDIT) {
         Ok(h) => h,
         Err(_) => return,
@@ -1247,6 +1307,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             LRESULT(0)
         }
         WM_ERASEBKGND => LRESULT(1),
+        // TEST: WM_COMMAND kolu kapali
         WM_CLOSE => {
             // Bagliyken X = arka plana gec: pencere gizlenir, surec kare gondermeye
             // devam eder, tepsi ikonu gorunur. Bagli degilken X = gercek cikis.

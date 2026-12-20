@@ -27,6 +27,8 @@
 
 use std::collections::HashMap;
 
+use std::time::{Duration, Instant};
+
 use nvml_wrapper::enum_wrappers::device::TemperatureSensor;
 use nvml_wrapper::Nvml;
 use windows::core::{w, Interface, PCWSTR};
@@ -70,6 +72,9 @@ pub struct GpuSensor {
     /// `None` = henuz denenmedi, `Some(None)` = NVIDIA yok / init basarisiz.
     nvml: Option<Option<Nvml>>,
     has_nvidia: bool,
+    /// GPU sayaclari pahali (PDH tum ornekleri dolasiyor, ~70 ms): 6 sn'de bir okunur.
+    last_read: Instant,
+    cached: Option<Gpu>,
 }
 
 impl GpuSensor {
@@ -88,6 +93,8 @@ impl GpuSensor {
             adapters,
             nvml: None,
             has_nvidia,
+            last_read: Instant::now() - Duration::from_secs(60),
+            cached: None,
         }
     }
 
@@ -101,6 +108,12 @@ impl GpuSensor {
     pub fn read(&mut self) -> Option<Gpu> {
         if self.adapters.is_empty() {
             return None;
+        }
+        // 6 sn icinde tekrar sorulursa son deger doner (PDH ~70 ms suruyor).
+        if self.last_read.elapsed() < Duration::from_secs(6) {
+            if let Some(g) = &self.cached {
+                return Some(g.clone());
+            }
         }
 
         let loads = self.engine.as_ref().and_then(|q| q.sample()).unwrap_or_default();
@@ -169,7 +182,7 @@ impl GpuSensor {
         }
 
         let p = all[best].clone();
-        Some(Gpu {
+        let g = Gpu {
             pct: p.pct,
             temp: p.temp,
             vram_used: p.vram_used,
@@ -177,7 +190,10 @@ impl GpuSensor {
             name: p.name,
             vendor: p.vendor,
             all,
-        })
+        };
+        self.last_read = Instant::now();
+        self.cached = Some(g.clone());
+        Some(g)
     }
 }
 

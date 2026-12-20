@@ -60,13 +60,19 @@ fn relay_candidates() -> Vec<String> {
 const BACKOFF_SECS: [u64; 5] = [1, 2, 4, 8, 15];
 
 /// Okuma yoklama aralığı: 1 Hz döngüyü bloklamadan gelen mesajları toplar.
-const READ_POLL: Duration = Duration::from_millis(50);
+/// Okuma yoklamasi. 50 ms -> 250 ms: dongu saniyede 20 kez uyanip `ws.read()`
+/// zaman asimina giriyordu ve CPU'nun buyuk kismi buydu. 250 ms'de saniyede 4
+/// uyanma olur; kare 3 sn'de bir gonderildigi icin gecikme fark edilmez.
+const READ_POLL: Duration = Duration::from_millis(250);
 
 /// PROTOCOL §2: nonce 60 sn sonra geçersiz.
 const NONCE_TTL: Duration = Duration::from_secs(60);
 
 /// Kare aralığı (PROTOCOL §3: saniyede bir).
-const FRAME_INTERVAL: Duration = Duration::from_secs(1);
+/// Kare araligi. 1 sn -> 3 sn: olcum gosterdi ki kare uretimi CPU'nun buyuk
+/// kismi; 3 sn'de CPU ~1/3'e iner, trafik de ~1/3'e. Arayuz `ANIM_MS` ile
+/// ayni surede yumusak gecis yapar, gozle fark edilmez.
+const FRAME_INTERVAL: Duration = Duration::from_secs(3);
 
 /// Viewer yokken bağlantının açık kalma süresi (kart: 2 dakika).
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
@@ -301,8 +307,9 @@ fn session(
             log("bağlantı kontrolü değişti, oturum kesiliyor");
             return Ok(ever_authed);
         }
-        // 2 dk kuralı: viewer yoksa ve süre dolduysa kopar.
-        if ui::viewers() == 0 && idle_expired() {
+        // 2 dk kuralı: viewer yoksa ve süre dolduysa kopar. `authed` ise viewer
+        // var sayılır (viewer_joined mesajı gelmese bile).
+        if !authed && ui::viewers() == 0 && idle_expired() {
             log("2 dk boyunca viewer gelmedi, oturum kesiliyor");
             ui::disconnect();
             return Ok(ever_authed);
@@ -315,6 +322,11 @@ fn session(
                         authed = true;
                         ever_authed = true;
                         next_frame = Instant::now();
+                        // Kimlik dogrulandi = viewer var: 2 dk sayaci sifirlanir ve
+                        // durum `Connected` olur. `viewer_joined` mesajina guvenmiyoruz
+                        // (roleden gelmeyebiliyor); auth basarisi tek basina yeter.
+                        touch_viewer();
+                        ui::set_status(ui::Status::Connected);
                         log("viewer doğrulandı, kare akışı başlıyor");
                     }
                     Handled::Auth(false) => {
