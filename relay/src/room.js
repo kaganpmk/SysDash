@@ -100,9 +100,11 @@ export class Room {
     ws.addEventListener('close', () => this.onHostClose(ws));
     ws.addEventListener('error', () => this.onHostClose(ws));
 
-    // Bekleyen (henüz doğrulanmamış) viewer'lar için kimlik doğrulamasını başlat.
+    // Host yeniden bağlandı: önceki doğrulamalar GEÇERSİZ. Yeni host oturumu
+    // `authed=false` ile başlar; viewer'lar yeniden kanıt göndermezse kare
+    // akmaz ve ekranda "Waiting for device…" / donmuş değer kalır.
     for (const [viewer, st] of this.viewers) {
-      if (st.verified) continue;
+      st.verified = false;
       this.beginAuth(viewer, st);
     }
   }

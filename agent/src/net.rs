@@ -57,7 +57,9 @@ fn relay_candidates() -> Vec<String> {
 }
 
 /// Üstel geri çekilme basamakları (sn): 1, 2, 4, 8, 15, 15…
-const BACKOFF_SECS: [u64; 5] = [1, 2, 4, 8, 15];
+/// Yeniden bağlanma beklemesi. Kısa tutulur: kopma sonrası viewer 10-15 sn
+/// boşta kalmasın (Cloudflare uzun WebSocket'leri ara ara kesiyor).
+const BACKOFF_SECS: [u64; 5] = [1, 1, 2, 3, 5];
 
 /// Okuma yoklama aralığı: 1 Hz döngüyü bloklamadan gelen mesajları toplar.
 /// Okuma yoklamasi. 50 ms -> 250 ms: dongu saniyede 20 kez uyanip `ws.read()`
