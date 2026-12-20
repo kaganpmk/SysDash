@@ -30,3 +30,4 @@ appsettings.*.json
 
 ## Setup fotografi adaylari (arastirma ciktisi, kaynak URL listesi docs/setup-candidates-sources.md)
 docs/setup-candidates/
+installer/out/

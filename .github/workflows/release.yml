@@ -53,11 +53,30 @@ jobs:
         working-directory: agent
         run: cargo build --release
 
+      # Kurulum sihirbazi (Inno Setup): varsayilan C:\Program Files (x86)\SystemDashboard,
+      # kullanici yeri degistirebilir, unins000.exe icinde gelir.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = @(
+            'C:\Program Files (x86)\Inno Setup 6\ISCC.exe',
+            'C:\Program Files\Inno Setup 6\ISCC.exe'
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) { throw 'ISCC.exe bulunamadi' }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          & $env:ISCC "/DMyAppVersion=${{ steps.version.outputs.version }}" installer\SystemDashboard.iss
+          if (-not (Test-Path installer\out\SystemDashboardSetup.exe)) { throw 'Setup uretilmedi' }
+
       - name: Stage release files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force staging | Out-Null
-          Copy-Item agent/target/release/SystemDashboard.exe staging/SystemDashboard.exe
+          Copy-Item installer/out/SystemDashboardSetup.exe staging/SystemDashboardSetup.exe
           Copy-Item LICENSE staging/LICENSE
           Get-ChildItem staging | Select-Object Name, Length
 
@@ -68,5 +87,5 @@ jobs:
           name: System Dashboard ${{ steps.version.outputs.tag }}
           generate_release_notes: true
           files: |
-            staging/SystemDashboard.exe
+            staging/SystemDashboardSetup.exe
             staging/LICENSE

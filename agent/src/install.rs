@@ -33,6 +33,14 @@ pub fn install_dir() -> PathBuf {
     base.join("Programs").join("SystemDashboard")
 }
 
+/// Kurulum Inno Setup ile mi yapıldı? (yaninda `unins000.exe` varsa evet)
+pub fn is_managed_install() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("unins000.exe").is_file()))
+        .unwrap_or(false)
+}
+
 /// Bu süreç `uninstall.exe` olarak mı çalışıyor?
 pub fn is_uninstaller() -> bool {
     std::env::current_exe()
@@ -48,6 +56,12 @@ pub fn is_uninstaller() -> bool {
 /// (ör. hedef exe başka bir örnek tarafından kilitli) uygulamayı durdurmaz;
 /// yalnız loga yazılır.
 pub fn ensure() -> Result<(), String> {
+    // Inno Setup ile kurulduysa (yaninda `unins000.exe` var) kopyalama ve
+    // otomatik baslatma kaydi kurulumun isi; uygulama kendini kurmaz.
+    if is_managed_install() {
+        return Ok(());
+    }
+
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let dir = install_dir();
     let target = dir.join(EXE_NAME);
