@@ -17,13 +17,14 @@ Turn an old phone or tablet into a live system dashboard for your PC.
 ## Install
 
 1. Download **SystemDashboardSetup.exe** from the latest release.
-2. Run it. The wizard installs to `C:\Program Files (x86)\SystemDashboard` by default — you can
-   change the folder. It adds a Start Menu shortcut and starts with Windows.
+2. Run it. The wizard installs for the **current user** only — no administrator prompt — into
+   `%LOCALAPPDATA%\Programs\SystemDashboard` by default. You can change the folder. It adds a
+   Start Menu shortcut and starts with Windows.
 3. The window shows a **connection code**. Set a **password** and press **Save**.
 4. Press **Connect**.
 
-Installing to Program Files asks for administrator rights once. Choose "Install for me only" in the
-wizard to install without admin (into your user folder).
+To install for every user on the PC instead, run the setup with `/ALLUSERS` (this asks for
+administrator rights once).
 
 ## Use it from your phone or tablet
 

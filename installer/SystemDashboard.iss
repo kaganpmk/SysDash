@@ -28,15 +28,18 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 
-; Varsayilan: C:\Program Files (x86)\SystemDashboard
-DefaultDirName={commonpf32}\SystemDashboard
+; Varsayilan: **yalniz gecerli kullanici** — %LOCALAPPDATA%\Programs\SystemDashboard.
+; Yonetici izni (UAC) istenmez. Kullanici "Gozat" ile yeri degistirebilir.
+; Tum kullanicilar icin kurmak isteyen setup'i /ALLUSERS ile calistirir.
+DefaultDirName={autopf32}\SystemDashboard
 ; Kullanici kurulum yerini degistirebilsin.
 DisableDirPage=no
 DisableProgramGroupPage=yes
 
-; Program Files'a yazmak yonetici izni ister (tek UAC, kurulum aninda).
-PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=dialog commandline
+; Varsayilan olarak yonetici izni ISTENMEZ: kullanici klasorune kurulur.
+; /ALLUSERS ile calistirilirsa yukseltme istenir (Program Files).
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=commandline
 
 OutputDir=out
 OutputBaseFilename=SystemDashboardSetup

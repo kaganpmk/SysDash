@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const VERSION: &str = "2.0.3";
+const VERSION: &str = "2.0.5";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
