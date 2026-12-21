@@ -39,12 +39,17 @@ use crate::sensors;
 use crate::ui;
 
 /// Varsayılan röle ucu (PROTOCOL §1).
-pub const DEFAULT_RELAY_URL: &str = "wss://sysdash.alperpamuk.me/ws";
+/// Birincil uc. `alperpamuk.me` bazi ISS'lerde SNI/DPI ile bloklaniyor
+/// (telefondan acilmiyordu); `pamuk.tech` bloklanmiyor.
+pub const DEFAULT_RELAY_URL: &str = "wss://sysdash.pamuk.tech/ws";
 
 /// Yedek röle uçları. Özel alan adı (DNS/SSL) çöktüğünde uygulama bağlanamıyordu;
 /// varsayılan uç kullanılıyorsa sırayla yedekler denenir. Kullanıcı kendi ucunu
 /// (`SYSDASH_RELAY_URL` / config) verdiyse yedek denenmez.
-const FALLBACK_RELAY_URLS: &[&str] = &["wss://sysdash-remote.taharamazan9.workers.dev/ws"];
+const FALLBACK_RELAY_URLS: &[&str] = &[
+    "wss://sysdash.alperpamuk.me/ws",
+    "wss://sysdash-remote.taharamazan9.workers.dev/ws",
+];
 
 /// Denenecek uç listesi: birincil + (varsayılandaysa) yedekler.
 fn relay_candidates() -> Vec<String> {
