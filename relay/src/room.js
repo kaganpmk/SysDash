@@ -18,7 +18,10 @@ const CLOSE = {
 };
 
 const WAITING_TIMEOUT_MS = 30_000; // viewer host'suz 30 sn bekler
-const AUTH_TIMEOUT_MS = 10_000; // auth_need → auth_result için üst sınır
+// auth_need → auth_result için üst sınır. Host yeniden bağlanırken (backoff
+// en fazla 5 sn + TLS el sıkışması) 10 sn yetmiyordu; viewer "Wrong password"
+// ekranına düşüyordu. 20 sn güvenli.
+const AUTH_TIMEOUT_MS = 20_000;
 const NONCE_TTL_MS = 60_000; // challenge → proof için üst sınır
 const RATE_WINDOW_MS = 10 * 60_000; // 10 dakikalık pencere
 const RATE_MAX_FAILURES = 5; // 5'ten fazla başarısız proof → 4429

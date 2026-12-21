@@ -1594,6 +1594,7 @@
         backToCode('Wrong password', true);
         return;
       case 'paired':
+        state.everPaired = true;
         setLive(true);
         // Başarılı giriş: cihazı hatırla (aynı kod varsa üzerine yazar).
         if (state.code && state.password) rememberDevice(state.code, state.password);
@@ -1643,6 +1644,13 @@
       return;
     }
     if (ev.code === 4403) {
+      // Bir kez eşleştiysek bu "yanlış şifre" değil, host'un geç yanıtıdır
+      // (röle 10 sn içinde auth_result alamadı). Kod ekranına atma, tekrar dene.
+      if (state.everPaired) {
+        setLive(false, 'Reconnecting…');
+        scheduleRetry();
+        return;
+      }
       backToCode('Wrong password', true);
       return;
     }
