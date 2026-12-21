@@ -33,11 +33,5 @@ new_sqlite_classes = ["Room"]
 pattern = "sysdash.alperpamuk.me/*"
 zone_name = "alperpamuk.me"
 
-# Yedek alan adi: bazi ISS'ler `alperpamuk.me` SNI'sini blokluyor (DPI).
-# `pamuk.tech` bloklanmiyor; telefon icin temiz bir adres.
-[[routes]]
-pattern = "sysdash.pamuk.tech"
-custom_domain = true
-
 [observability]
 enabled = true

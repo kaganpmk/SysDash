@@ -16,7 +16,7 @@
 #define MyAppName "System Dashboard"
 #define MyAppExeName "SystemDashboard.exe"
 #define MyAppPublisher "Pamuk Tech"
-#define MyAppURL "https://sysdash.pamuk.tech"
+#define MyAppURL "https://sysdash.alperpamuk.me"
 
 [Setup]
 AppId={{8F3C1A52-6B7E-4C2D-9E11-5A7D3B9C4E20}

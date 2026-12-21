@@ -28,7 +28,7 @@ administrator rights once).
 
 ## Use it from your phone or tablet
 
-1. Open **https://sysdash.pamuk.tech** on the device.
+1. Open **https://sysdash.alperpamuk.me** on the device.
 2. Enter the connection code and the password.
 3. Add it to your home screen for a full-screen dashboard.
 
